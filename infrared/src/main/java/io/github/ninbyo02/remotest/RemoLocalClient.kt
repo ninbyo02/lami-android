@@ -170,8 +170,9 @@ class RemoLocalClient(host: String, private val onResponse: ((RemoHttpResponse) 
                 error, RemoErrorKind.TIMEOUT,
             )
         } catch (error: IOException) {
+            val sendDetail = if (method == "POST") error.localizedMessage?.let { " ($it)" }.orEmpty() else ""
             throw RemoException(
-                "Remo に接続できません。電源・同じ Wi-Fi・IP アドレスを確認してください。${error.localizedMessage?.let { " ($it)" }.orEmpty()}",
+                "Remo に接続できません。電源・同じ Wi-Fi・IP アドレスを確認してください。" + sendDetail,
                 error, RemoErrorKind.CONNECTION,
             )
         } finally {

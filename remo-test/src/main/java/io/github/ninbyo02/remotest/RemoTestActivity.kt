@@ -60,6 +60,7 @@ class RemoTestActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        worker.execute { runCatching { diagnostics.cleanupReceiveDiagnostics() } }
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
@@ -201,11 +202,22 @@ class RemoTestActivity : Activity() {
     }
 
     private fun receiveSignal() {
-        val client = clientOrReport() ?: return
+        var response: RemoHttpResponse? = null
+        val client = clientOrReport { response = it } ?: return
         currentSignal = null
         signalInfoView.text = "取得中…"
         jsonView.text = ""
-        runRequest("受信データを取得中…", { client.receive() }) { signal ->
+        runRequest("受信データを取得中…", {
+            runCatching { diagnostics.recordReceiveAttempt() }
+            val signal = try {
+                client.receive()
+            } catch (error: Exception) {
+                runCatching { diagnostics.recordReceiveFailure(error, response) }
+                throw error
+            }
+            runCatching { diagnostics.recordReceiveResult(signal, response) }
+            signal
+        }) { signal ->
             if (signal == null) {
                 signalInfoView.text = "受信データはありません。"
                 report("信号がありません。リモコンをRemoに向けて押し、もう一度取得してください。")
@@ -228,9 +240,9 @@ class RemoTestActivity : Activity() {
     private fun playbackSignal(signal: RemoSignal): RemoSignal =
         if (shortPressInput.isChecked) RemoSignalPlayback.singlePress(signal) else signal
 
-    private fun clientOrReport(): RemoLocalClient? = try {
+    private fun clientOrReport(onResponse: ((RemoHttpResponse) -> Unit)? = null): RemoLocalClient? = try {
         val host = hostInput.text.toString().trim()
-        RemoLocalClient(host) { response -> diagnostics.recordResponse(response) }.also {
+        RemoLocalClient(host, onResponse).also {
             preferences.edit().putString("host", host).apply()
         }
     } catch (error: Exception) {
@@ -246,11 +258,7 @@ class RemoTestActivity : Activity() {
         updateButtons()
         report(message)
         worker.execute {
-            val result = runCatching(request).onFailure { error ->
-                if (error is RemoException && error.kind == RemoErrorKind.INVALID_RESPONSE) {
-                    runCatching { diagnostics.recordFailure(error) }
-                }
-            }
+            val result = runCatching(request)
             runOnUiThread {
                 if (isDestroyed || isFinishing) return@runOnUiThread
                 busy = false

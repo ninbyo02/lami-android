@@ -91,6 +91,7 @@ import io.github.ninbyo02.lami.ui.theme.OllamaTheme
 import io.github.ninbyo02.lami.util.DebugTraceFile
 import io.github.ninbyo02.lami.util.RuntimeFlags
 import io.github.ninbyo02.lami.viewmodels.OllamaViewModel
+import io.github.ninbyo02.remotest.RemoDiagnostics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -120,6 +121,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             DebugTraceFile.clearIfDisabled(applicationContext)
             NpuStandardRouteS1AppHistory.clearLegacyConversationFields(applicationContext)
+            runCatching { RemoDiagnostics(applicationContext).cleanupReceiveDiagnostics() }
             runCatching { prepareNativeInferenceScratch(applicationContext) }
         }
         navigationRequests = MainActivityNavigation(

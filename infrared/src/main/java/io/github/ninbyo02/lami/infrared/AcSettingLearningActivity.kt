@@ -64,7 +64,6 @@ class AcSettingLearningActivity : Activity() {
     private var generation = 0L
     private var cancellation: AtomicBoolean? = null
     private var future: Future<*>? = null
-    private var endpoint: String? = null
     private var storageRequest: AtomicBoolean? = null
     @Volatile private var resumed = false
     // The production limit is 20 seconds; native tests can shorten their loopback timeout.
@@ -121,7 +120,6 @@ class AcSettingLearningActivity : Activity() {
             runCatching { AcLearningMode.valueOf(name) }.getOrNull()
         } ?: AcLearningMode.TEMPERATURE
         selectedTimerMinutes = savedInstanceState?.getInt("timer_minutes", 0)?.takeIf { it in AC_LEARNING_TIMER_MINUTES }
-        lastReceiveDetails = savedInstanceState?.getString("receive_details")
         val content = column().apply { setPadding(dp(16), dp(8), dp(16), dp(20)) }
         val scroll = ScrollView(this).apply {
             isFillViewport = true; isVerticalScrollBarEnabled = false; addView(content)
@@ -551,14 +549,15 @@ class AcSettingLearningActivity : Activity() {
         var response: RemoHttpResponse? = null
         var recovery: String? = null
         val client = try { RemoLocalClient(host.text.toString()) { received ->
-            recovery = null; response = received; runCatching { diagnostics.recordResponse(received) }
+            recovery = null
+            response = received
         } } catch (error: Exception) { showStatus(error.message.orEmpty(), true); return }
         val pressed = if (mode == AcLearningMode.TEMPERATURE) pressedChoice.selectedItem.toString() else expected.currentStep.pressedButton
         val waitingInstruction = if (isTimerMode(mode)) "元リモコンの表示の点滅が終わるまで待ってください。" else "元のリモコンを短く押してください。"
         val request = ++generation
         val stopped = AtomicBoolean(false)
-        cancellation = stopped; endpoint = client.endpoint; waiting = true
-        lastReceiveDetails = "今回の取得条件：${expected.currentStep.label}\n接続先：${client.endpoint}\n受信を待っています。"
+        cancellation = stopped; waiting = true
+        lastReceiveDetails = "今回の取得条件：${expected.currentStep.label}\n受信を待っています。"
         showStatus("前回の取得資料を読み込んでいます。")
         updateControls()
         future = receiveWorker.submit {
@@ -575,7 +574,7 @@ class AcSettingLearningActivity : Activity() {
                 return@submit
             }
             if (stopped.get() || !resumed) return@submit
-            runCatching { diagnostics.recordReceiveAttempt(client.endpoint) }
+            runCatching { diagnostics.recordReceiveAttempt() }
             val result = runCatching {
                 RemoSignalReceiver.awaitSignal(receive = { client.receive() }, timeoutMillis = receiveTimeoutMillis,
                     isCancelled = {
@@ -600,22 +599,20 @@ class AcSettingLearningActivity : Activity() {
             }
             if (stopped.get() || !resumed) return@submit
             result.fold({ signal ->
-                runCatching { diagnostics.recordReceiveResult(client.endpoint, signal, response) }
+                runCatching { diagnostics.recordReceiveResult(signal, response) }
             }, { error ->
                 if (error !is TargetChangedException) {
-                    runCatching { diagnostics.recordReceiveFailure(client.endpoint, error, response) }
-                    if (error is RemoException && error.kind == RemoErrorKind.INVALID_RESPONSE)
-                        runCatching { diagnostics.recordFailure(error) }
+                    runCatching { diagnostics.recordReceiveFailure(error, response) }
                 }
             })
             finishReception(request) {
                 result.fold({ signal ->
                     if (signal == null) {
-                        lastReceiveDetails = receiveDetails(expected.currentStep.label, client.endpoint, response,
+                        lastReceiveDetails = receiveDetails(expected.currentStep.label, response,
                             "待機時間内に信号を確認できませんでした。")
                         showStatus("信号を確認できませんでした。元のリモコンを短く押して、もう一度取得してください。", true)
                     } else {
-                        lastReceiveDetails = receiveDetails(expected.currentStep.label, client.endpoint, response,
+                        lastReceiveDetails = receiveDetails(expected.currentStep.label, response,
                             "${signal.frequencyKhz} kHz・${signal.pulseCount}区間を取得しました。資料の保存を確認しています。")
                         updateSession(operation = { samples, _ ->
                             samples.saveDraft(expected, signal, client.endpoint, pressed, previousSignal)
@@ -630,9 +627,10 @@ class AcSettingLearningActivity : Activity() {
                     }
                 }, { error ->
                     if (error is TargetChangedException) { finishForTargetChange(); return@finishReception }
-                    lastReceiveDetails = receiveDetails(expected.currentStep.label, client.endpoint, response,
-                        "今回の取得は完了していません。以前の資料はそのまま残っています。\n\n${error.message.orEmpty()}", error)
-                    showStatus(error.message ?: "受信データを取得できませんでした。", true)
+                    val message = (error as? RemoException)?.message ?: "受信データを取得できませんでした。"
+                    lastReceiveDetails = receiveDetails(expected.currentStep.label, response,
+                        "今回の取得は完了していません。以前の資料はそのまま残っています。\n\n$message", error)
+                    showStatus(message, true)
                 })
             }
         }
@@ -643,7 +641,6 @@ class AcSettingLearningActivity : Activity() {
         waiting = false
         cancellation = null
         future = null
-        endpoint = null
         if (!validTarget()) { finishForTargetChange(); return@runOnUiThread }
         onResult()
         updateControls()
@@ -675,7 +672,6 @@ class AcSettingLearningActivity : Activity() {
                 }
                 append("\n押したボタン：").append(it.pressedButton)
                 append("\n取得日時：").append(SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(it.receivedAtEpochMillis)))
-                append("\n接続先：").append(it.endpoint)
                 append("\n信号：").append(it.signal.frequencyKhz).append(" kHz / ").append(it.signal.pulseCount).append("区間")
                 if (quality != null && quality.blockers.isNotEmpty()) append("\n\n取り直しが必要：\n").append(quality.blockers.joinToString("\n"))
                 if (quality != null && quality.warnings.isNotEmpty()) append("\n\n確認事項：\n").append(quality.warnings.joinToString("\n"))
@@ -686,30 +682,24 @@ class AcSettingLearningActivity : Activity() {
         AlertDialog.Builder(this).setTitle("取得内容の診断").setMessage(message).setPositiveButton("閉じる", null).show()
     }
 
-    private fun receiveDetails(condition: String, address: String, response: RemoHttpResponse?, message: String, error: Throwable? = null): String = buildString {
+    private fun receiveDetails(condition: String, response: RemoHttpResponse?, message: String, error: Throwable? = null): String = buildString {
         append("今回の取得条件：").append(condition)
-        append("\n接続先：").append(address)
         append("\n\n").append(message)
         error?.let {
-            append("\nエラー：").append((it as? RemoException)?.kind?.name ?: it.javaClass.simpleName)
-            it.cause?.message?.let { cause -> append("\n原因：").append(cause) }
+            append("\nエラー：").append((it as? RemoException)?.kind?.name ?: "UNEXPECTED")
         }
         val failedResponse = (error as? RemoException)?.response
         (failedResponse ?: response)?.let {
             append(if (error != null && failedResponse == null) "\n\n確認中に最後に届いた応答（通信エラーそのものの応答ではありません）" else "\n\nHTTP応答")
             append("\nHTTP ").append(it.statusCode).append("・").append(it.receivedBytes).append(" byte")
-            append("\nServer：").append(it.server ?: "不明")
-            if (it.body.isNotBlank()) append("\n応答の先頭：\n").append(it.body.take(1_024))
         }
     }
 
     private fun cancelReception(message: String = "取得を取り消しました。記録済みの資料は残っています。") {
         if (!waiting) return
         generation++; cancellation?.set(true); future?.cancel(true)
-        endpoint?.let { address ->
-            receiveWorker.execute { runCatching { diagnostics.recordReceiveFailure(address, InterruptedException(message)) } }
-        }
-        endpoint = null; cancellation = null; future = null; waiting = false
+        receiveWorker.execute { runCatching { diagnostics.recordReceiveFailure(InterruptedException()) } }
+        cancellation = null; future = null; waiting = false
         lastReceiveDetails = message + "\n新しい資料は追加していません。"
         showStatus(message); updateControls()
     }
@@ -905,7 +895,6 @@ class AcSettingLearningActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("mode", mode.name)
         selectedTimerMinutes?.let { outState.putInt("timer_minutes", it) }
-        outState.putString("receive_details", lastReceiveDetails)
         if (::host.isInitialized) outState.putString("host", host.text.toString())
         if (::pressedChoice.isInitialized) outState.putInt("pressed_button", pressedChoice.selectedItemPosition)
         super.onSaveInstanceState(outState)

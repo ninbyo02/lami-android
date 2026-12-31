@@ -38,6 +38,81 @@ import org.junit.Test
 
 class LamiChatReplySpeechInstrumentedTest {
     @Test
+    fun bufferedReplyDrainsEachBoundedBatchOnAudioTrack() = runBlocking {
+        val progress = LocalSpeechPlayback()
+        val framesPerPhrase = LamiPcmContract.SAMPLE_RATE / 10
+        val session = object : LamiResidentPcmSession {
+            override suspend fun synthesize(text: String) = FloatArray(framesPerPhrase) { index ->
+                if (index % 96 < 48) 0.06f else -0.06f
+            }
+
+            override suspend fun close() = Unit
+        }
+        val tracks = AtomicInteger()
+        val drainedTracks = AtomicInteger()
+        val phrases = listOf("一文目です。", "二文目です。", "三文目です。", "四文目です。", "五文目です。")
+
+        withTimeout(15_000) {
+            withContext(progress) {
+                playBufferedChatReply(session, progress, CompletableDeferred(), {}, trimPauses = false,
+                    maxBatchFrames = 2 * framesPerPhrase, playPcm = { chunks, started ->
+                        playVoicePcm(chunks, started, output = null, onTrackReady = { track ->
+                            check(track.setVolume(0f) == AudioTrack.SUCCESS)
+                            tracks.incrementAndGet()
+                        }, onTrackDrained = { drainedTracks.incrementAndGet() })
+                    }) { render ->
+                    for ((index, phrase) in phrases.withIndex()) render(progress.enqueue(phrase, index))
+                }
+            }
+        }
+
+        assertEquals(3, tracks.get())
+        assertEquals(3, drainedTracks.get())
+        assertTrue(progress.continuation().fragments.isEmpty())
+    }
+
+    @Test
+    fun bufferedQwenSplitsAStandaloneLongReplyBeforeSynthesis() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val text = "ひらがな".repeat(25)
+        val generated = CopyOnWriteArrayList<String>()
+        val fallbackRequested = AtomicBoolean()
+        val engine = LamiChatModelVoiceEngine(
+            context, QWEN_LAMI_VOICE_MODEL_ID,
+            fallback = {
+                fallbackRequested.set(true)
+                error("The test supplies a local voice")
+            },
+            resolveModel = {
+                VoiceAuditionModel(QWEN_LAMI_VOICE_MODEL_ID, "Fixture", "Fixture", null, open = {
+                    object : LamiResidentPcmSession {
+                        override suspend fun synthesize(text: String): FloatArray {
+                            generated += text
+                            return floatArrayOf(0.1f)
+                        }
+
+                        override suspend fun close() = Unit
+                    }
+                })
+            },
+            playPcm = { chunks, started -> for (chunk in chunks) started.complete(SystemClock.elapsedRealtime()) },
+        )
+
+        try {
+            withTimeout(15_000) {
+                withContext(Dispatchers.Main.immediate) { engine.speak(text) }
+                engine.isSpeaking.first { !it }
+            }
+            assertFalse(fallbackRequested.get())
+            assertTrue(generated.size > 1)
+            assertTrue(generated.all { it.codePointCount(0, it.length) <= QwenRealtimePhrasePolicy.MAX_CODE_POINTS })
+            assertEquals(text, generated.joinToString(""))
+        } finally {
+            withContext(NonCancellable) { engine.shutdownAndAwait() }
+        }
+    }
+
+    @Test
     fun androidReadAlongReportsPlaybackForEachQueuedSentence() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         assumeTrue(InstrumentationRegistry.getArguments().getString("readAlongAndroidTts") == "true")

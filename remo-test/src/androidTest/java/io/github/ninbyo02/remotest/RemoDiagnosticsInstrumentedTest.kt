@@ -6,6 +6,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.net.SocketTimeoutException
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -16,13 +17,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Exercises Android AtomicFile/JSON against a unique temporary directory, without user data. */
+/** Exercises Android AtomicFile and JSON with isolated cache and files directories. */
 @RunWith(AndroidJUnit4::class)
 class RemoDiagnosticsInstrumentedTest {
-    @Test fun sendHistoryIsBoundedAndCannotEraseReceiveDiagnosticsOrClaimApplianceReceipt() {
-        withIsolatedDiagnostics { diagnostics, directory ->
-            diagnostics.recordReceiveAttempt("http://192.0.2.15/messages")
-            val receiveFile = File(directory, RemoDiagnostics.RECEIVE_ATTEMPT_FILE)
+    @Test
+    fun sendHistoryRemainsBoundedAndSeparateFromReceiveDiagnostics() {
+        withIsolatedDiagnostics { diagnostics, cache, files ->
+            diagnostics.recordReceiveAttempt()
+            val receiveFile = File(cache, RemoDiagnostics.RECEIVE_ATTEMPT_FILE)
             val original = receiveFile.readBytes()
             repeat(20) { index ->
                 val value = JSONObject().put("attempt_id", index.toString()).put("outcome", "started")
@@ -31,9 +33,9 @@ class RemoDiagnosticsInstrumentedTest {
                 value.put("outcome", "http_accepted").put("http_status", 200)
                 diagnostics.recordSendAttempt(value, completed = true)
             }
-            val latest = JSONObject(File(directory, RemoDiagnostics.SEND_ATTEMPT_FILE).readText())
+            val latest = JSONObject(File(files, RemoDiagnostics.SEND_ATTEMPT_FILE).readText())
             assertEquals("19", latest.getString("attempt_id"))
-            val history = JSONObject(File(directory, RemoDiagnostics.SEND_HISTORY_FILE).readText()).getJSONArray("attempts")
+            val history = JSONObject(File(files, RemoDiagnostics.SEND_HISTORY_FILE).readText()).getJSONArray("attempts")
             assertEquals(16, history.length())
             assertEquals("4", history.getJSONObject(0).getString("attempt_id"))
             for (i in 0 until history.length()) {
@@ -45,236 +47,189 @@ class RemoDiagnosticsInstrumentedTest {
     }
 
     @Test
-    fun later404RetainsOriginalMissingFieldResponseAndUpdatesLatestHttpResponse() {
-        withIsolatedDiagnostics { diagnostics, directory ->
-            val rawBody = " \n{\"format\":\"us\",\"data\":[100,0,200],\"note\":\"診断用の応答\"}\t "
-            val byteCount = rawBody.toByteArray(Charsets.UTF_8).size
-            assertTrue("Fixture must distinguish UTF-8 bytes from character count", byteCount > rawBody.length)
-            val parserError = assertThrows(RemoSignalParseException::class.java) { RemoSignal.parse(rawBody) }
-            assertEquals(RemoSignalParseError.MISSING_FIELD, parserError.kind)
-            assertEquals("freq", parserError.field)
-            val originalResponse = RemoHttpResponse(
-                method = "GET",
-                statusCode = 200,
-                contentType = "application/json",
-                server = "Remo/1.0.79-gbbcb0e8",
-                body = rawBody,
-                contentLength = byteCount.toLong(),
-                receivedBytes = byteCount,
+    fun parserSummarySurvivesALater404WithoutRawResponseOrExceptionText() {
+        withIsolatedDiagnostics { diagnostics, cache, files ->
+            val raw = "{\"format\":\"us\",\"data\":[532],\"extra\":\"test-private-response\"}"
+            val error = assertThrows(RemoSignalParseException::class.java) { RemoSignal.parse(raw) }
+            diagnostics.recordReceiveFailure(RemoException(
+                "test-private-exception",
+                error,
+                RemoErrorKind.INVALID_RESPONSE,
+                httpStatus = 200,
+                response = response(raw),
+            ))
+            val parserFile = File(cache, RemoDiagnostics.READ_ERROR_FILE)
+            val parserBytes = parserFile.readBytes()
+            val summary = JSONObject(parserBytes.toString(Charsets.UTF_8))
+            assertEquals(
+                setOf("version", "recorded_at_ms", "outcome", "error_kind", "http_status", "received_bytes",
+                    "http_response_is_from_failed_request", "parser_kind", "parser_field"),
+                summary.keys().asSequence().toSet(),
             )
-            diagnostics.recordResponse(originalResponse)
-            diagnostics.recordFailure(RemoException(
-                message = "受信データに freq がありません。",
-                cause = parserError,
-                kind = RemoErrorKind.INVALID_RESPONSE,
-                httpStatus = 200,
-                response = originalResponse,
-            ))
-            val failureFile = File(directory, "remo-last-read-error.json")
-            val originalFailureBytes = failureFile.readBytes()
+            assertEquals("INVALID_RESPONSE", summary.getString("error_kind"))
+            assertEquals("MISSING_FIELD", summary.getString("parser_kind"))
+            assertEquals("freq", summary.getString("parser_field"))
+            assertEquals(200, summary.getInt("http_status"))
+            assertEquals(raw.toByteArray().size, summary.getInt("received_bytes"))
+            assertFalse(summary.toString().contains("test-private"))
+            assertArrayEquals(parserBytes, File(cache, RemoDiagnostics.RECEIVE_ATTEMPT_FILE).readBytes())
 
-            diagnostics.recordResponse(RemoHttpResponse(
-                method = "GET",
-                statusCode = 404,
-                contentType = "text/plain",
-                server = "Remo/1.0.79-gbbcb0e8",
-                body = "",
-                contentLength = 0,
-            ))
-
-            assertArrayEquals("A later HTTP response must not replace the parser failure", originalFailureBytes, failureFile.readBytes())
-            val failure = JSONObject(failureFile.readText(Charsets.UTF_8))
-            assertEquals(rawBody, failure.getString("body"))
-            assertEquals(200, failure.getInt("http_status"))
-            assertEquals("MISSING_FIELD", failure.getString("parser_kind"))
-            assertEquals("freq", failure.getString("parser_field"))
-            assertEquals("INVALID_RESPONSE", failure.getString("error_kind"))
-            assertEquals(byteCount, failure.getInt("received_bytes"))
-            assertEquals(byteCount.toLong(), failure.getLong("content_length"))
-            assertEquals(originalResponse.server, failure.getString("server"))
-            assertTrue(failure.getLong("recorded_at_ms") > 0)
-
-            val latestHttp = JSONObject(File(directory, "remo-last-http-response.json").readText(Charsets.UTF_8))
-            assertEquals(404, latestHttp.getInt("http_status"))
-            assertEquals("", latestHttp.getString("body"))
-            assertEquals(0, latestHttp.getInt("received_bytes"))
-            assertEquals(0L, latestHttp.getLong("content_length"))
-            assertEquals("text/plain", latestHttp.getString("content_type"))
-        }
-    }
-
-    @Test
-    fun malformedJsonDiagnosticPreservesParserCauseAndUntrimmedBody() {
-        withIsolatedDiagnostics { diagnostics, directory ->
-            val rawBody = " \n{\"format\":\"us\",\"freq\":38,\"data\":[100,"
-            val parserError = assertThrows(RemoSignalParseException::class.java) { RemoSignal.parse(rawBody) }
-            assertEquals(RemoSignalParseError.MALFORMED_JSON, parserError.kind)
-            diagnostics.recordFailure(RemoException(
-                message = "応答を読み取れませんでした。",
-                cause = parserError,
-                kind = RemoErrorKind.INVALID_RESPONSE,
-                httpStatus = 200,
-                response = RemoHttpResponse("GET", 200, "application/json", "Remo/test", rawBody),
-            ))
-
-            val failure = JSONObject(File(directory, "remo-last-read-error.json").readText(Charsets.UTF_8))
-            assertEquals(rawBody, failure.getString("body"))
-            assertEquals("MALFORMED_JSON", failure.getString("parser_kind"))
-            assertTrue(failure.isNull("parser_field"))
-            assertEquals(parserError.cause!!.message, failure.getString("parser_detail"))
-            assertEquals(rawBody.toByteArray(Charsets.UTF_8).size, failure.getInt("received_bytes"))
-            assertTrue(failure.isNull("content_length"))
-        }
-    }
-
-    @Test
-    fun transportFailureRecordsTheCurrentAttemptWithoutPretendingAnOldResponseIsCurrent() {
-        withIsolatedDiagnostics { diagnostics, directory ->
-            val oldResponse = RemoHttpResponse("GET", 200, "application/json", "Remo/test", "{\"old\":true}")
-            diagnostics.recordResponse(oldResponse)
-            diagnostics.recordFailure(RemoException("以前のパース失敗", kind = RemoErrorKind.INVALID_RESPONSE, response = oldResponse))
-            val oldHttp = File(directory, "remo-last-http-response.json").readBytes()
-            val oldParser = File(directory, "remo-last-read-error.json").readBytes()
-            val endpoint = "http://192.0.2.15/messages"
-            val before = System.currentTimeMillis()
-            diagnostics.recordReceiveAttempt(endpoint)
-            var latest = latestAttempt(directory)
-            assertEquals("started", latest.getString("outcome"))
-            assertEquals(endpoint, latest.getString("endpoint"))
-            assertFalse(latest.has("http_status"))
-
-            val cause = SocketTimeoutException("read timed out")
-            diagnostics.recordReceiveFailure(endpoint, RemoException("Remoとの通信がタイムアウトしました。",
-                cause, RemoErrorKind.TIMEOUT), oldResponse)
-            latest = latestAttempt(directory)
-            assertEquals("failure", latest.getString("outcome"))
-            assertEquals("TIMEOUT", latest.getString("error_kind"))
-            assertEquals(endpoint, latest.getString("endpoint"))
-            assertEquals(SocketTimeoutException::class.java.name, latest.getString("cause_class"))
-            assertEquals("read timed out", latest.getString("cause_message"))
-            assertTrue(latest.getLong("recorded_at_ms") >= before)
-            assertFalse("A transport error cannot invent an HTTP status.", latest.has("http_status"))
-            assertEquals(200, latest.getJSONObject("last_http_response").getInt("http_status"))
-            assertArrayEquals(oldHttp, File(directory, "remo-last-http-response.json").readBytes())
-            assertArrayEquals(oldParser, File(directory, "remo-last-read-error.json").readBytes())
-
-            diagnostics.recordReceiveFailure(endpoint, RemoException("接続できません。", kind = RemoErrorKind.CONNECTION))
-            latest = latestAttempt(directory)
-            assertEquals("CONNECTION", latest.getString("error_kind"))
-            assertFalse(latest.has("http_status"))
-            assertFalse(latest.has("last_http_response"))
-            assertTrue(latest.isNull("cause_class"))
-            diagnostics.recordReceiveFailure(endpoint, InterruptedException("受信待ちを中止しました。"))
-            latest = latestAttempt(directory)
-            assertEquals("cancelled", latest.getString("outcome"))
-            assertEquals("CANCELLED", latest.getString("error_kind"))
-            assertFalse(latest.has("http_status"))
-            diagnostics.recordReceiveAttempt(endpoint)
-            latest = latestAttempt(directory)
-            assertEquals("started", latest.getString("outcome"))
-            assertFalse(latest.has("error_kind"))
-            assertFalse(latest.has("last_http_response"))
-        }
-    }
-
-    @Test
-    fun receiveResultsSummarizeTheBufferedSignalAndNoSignalClearsThePreviousSummary() {
-        withIsolatedDiagnostics { diagnostics, directory ->
-            val endpoint = "http://192.0.2.15/messages"
-            val signal = RemoSignal("us", 31, listOf(65_535, 500, 65_535))
-            diagnostics.recordReceiveResult(endpoint, signal,
-                RemoHttpResponse("GET", 200, "application/json", "Remo/test", signal.toJson()))
-            var latest = latestAttempt(directory)
-            assertEquals("success", latest.getString("outcome"))
-            assertEquals(31, latest.getInt("signal_frequency_khz"))
-            assertEquals(3, latest.getInt("signal_pulse_count"))
-            assertFalse(latest.getBoolean("new_button_press_verified"))
-            assertEquals(signal.toJson(), latest.getString("body"))
-            assertEquals(listOf(65_535, 500, 65_535), signal.data)
-
-            diagnostics.recordReceiveResult(endpoint, null, null)
-            latest = latestAttempt(directory)
-            assertEquals("no_signal", latest.getString("outcome"))
-            assertFalse(latest.has("signal_frequency_khz"))
-            assertFalse(latest.has("signal_pulse_count"))
-            assertFalse(latest.has("http_status"))
-            assertFalse(latest.has("body"))
-        }
-    }
-
-    @Test
-    fun currentParserFailureKeepsItsHttpPayloadAndParserDetailsInTheLatestAttempt() {
-        withIsolatedDiagnostics { diagnostics, directory ->
-            val endpoint = "http://192.0.2.15/messages"
-            val raw = " \n{\"format\":\"us\",\"data\":[592]}\n "
-            val parser = assertThrows(RemoSignalParseException::class.java) { RemoSignal.parse(raw) }
-            val response = RemoHttpResponse("GET", 200, "application/json", "Remo/test", raw)
-            diagnostics.recordReceiveFailure(endpoint, RemoException("freqがありません。", parser,
-                RemoErrorKind.INVALID_RESPONSE, 200, response), RemoHttpResponse("GET", 404, null, "Remo/test", ""))
-            val latest = latestAttempt(directory)
-            assertEquals("failure", latest.getString("outcome"))
-            assertEquals("INVALID_RESPONSE", latest.getString("error_kind"))
-            assertEquals(200, latest.getInt("http_status"))
-            assertEquals(raw, latest.getString("body"))
-            assertTrue(latest.getBoolean("http_response_is_from_failed_request"))
-            assertFalse(latest.has("last_http_response"))
-            assertEquals("MISSING_FIELD", latest.getString("parser_kind"))
-            assertEquals("freq", latest.getString("parser_field"))
-        }
-    }
-
-    @Test
-    fun latestAttemptBoundsOversizedDiagnosticBodiesAtACompleteUtf8Boundary() {
-        withIsolatedDiagnostics { diagnostics, directory ->
-            val raw = "あ".repeat(DIAGNOSTIC_BODY_LIMIT / 3 + 4)
-            diagnostics.recordReceiveResult("http://192.0.2.15/messages", null,
-                RemoHttpResponse("GET", 200, "text/plain", "Remo/test", raw))
-            val latest = latestAttempt(directory)
-            val recorded = latest.getString("body")
-            assertTrue(recorded.toByteArray(Charsets.UTF_8).size <= DIAGNOSTIC_BODY_LIMIT)
-            assertTrue(raw.startsWith(recorded))
-            assertFalse(recorded.contains('\uFFFD'))
-            assertTrue(latest.getBoolean("body_truncated"))
-            assertEquals(raw.toByteArray(Charsets.UTF_8).size, latest.getInt("received_bytes"))
-        }
-    }
-
-    @Test
-    fun passiveReadRecoversTheLatestAttemptAndReturnsNullForMissingOrCorruptFiles() {
-        withIsolatedDiagnostics { diagnostics, directory ->
-            assertNull(diagnostics.readLatestReceiveAttempt())
-            val endpoint = "http://192.0.2.15/messages"
-            diagnostics.recordReceiveAttempt(endpoint)
+            diagnostics.recordReceiveAttempt()
+            diagnostics.recordReceiveResult(null, response("test-private-404-body", status = 404))
             val latest = requireNotNull(diagnostics.readLatestReceiveAttempt())
-            assertEquals(endpoint, latest.getString("endpoint"))
-            assertEquals("started", latest.getString("outcome"))
-            val file = File(directory, RemoDiagnostics.RECEIVE_ATTEMPT_FILE)
-            val savedBytes = file.readBytes()
-            latest.put("outcome", "modified only in memory")
-            assertArrayEquals(savedBytes, file.readBytes())
-            assertEquals("started", requireNotNull(diagnostics.readLatestReceiveAttempt()).getString("outcome"))
-            listOf("not-json", "[]", "{} trailing").forEach { corrupt ->
-                file.writeText(corrupt, Charsets.UTF_8)
-                assertNull(diagnostics.readLatestReceiveAttempt())
+            assertEquals("no_signal", latest.getString("outcome"))
+            assertEquals(404, latest.getInt("http_status"))
+            assertFalse(latest.toString().contains("test-private"))
+            assertArrayEquals(parserBytes, parserFile.readBytes())
+            assertTrue(files.listFiles().orEmpty().isEmpty())
+        }
+    }
+
+    @Test
+    fun transportFailureDistinguishesAnEarlierResponseAndCancellationClearsIt() {
+        withIsolatedDiagnostics { diagnostics, _, _ ->
+            val earlier = response("test-private-prior-body", status = 404)
+            diagnostics.recordReceiveAttempt()
+            diagnostics.recordReceiveFailure(RemoException(
+                "test-private-error", SocketTimeoutException("test-private-cause"), RemoErrorKind.TIMEOUT,
+            ), earlier)
+            val failed = requireNotNull(diagnostics.readLatestReceiveAttempt())
+            assertEquals("failure", failed.getString("outcome"))
+            assertEquals("TIMEOUT", failed.getString("error_kind"))
+            assertFalse(failed.has("http_status"))
+            val prior = failed.getJSONObject("last_http_response")
+            assertEquals(setOf("http_status", "received_bytes"), prior.keys().asSequence().toSet())
+            assertEquals(404, prior.getInt("http_status"))
+            assertEquals(earlier.receivedBytes, prior.getInt("received_bytes"))
+            assertFalse(failed.toString().contains("test-private"))
+
+            diagnostics.recordReceiveFailure(InterruptedException("test-private-cancellation"))
+            val cancelled = requireNotNull(diagnostics.readLatestReceiveAttempt())
+            assertEquals("cancelled", cancelled.getString("outcome"))
+            assertEquals("CANCELLED", cancelled.getString("error_kind"))
+            assertFalse(cancelled.has("last_http_response"))
+            assertFalse(cancelled.toString().contains("test-private"))
+        }
+    }
+
+    @Test
+    fun successAndOutOfRangeSignalKeepNumericDiagnosticsWithoutWaveforms() {
+        withIsolatedDiagnostics { diagnostics, cache, _ ->
+            val signal = RemoSignal("us", 31, listOf(65_535, 500, 65_535))
+            diagnostics.recordReceiveResult(signal, response(signal.toJson()))
+            val received = requireNotNull(diagnostics.readLatestReceiveAttempt())
+            assertEquals("success", received.getString("outcome"))
+            assertEquals(31, received.getInt("signal_frequency_khz"))
+            assertEquals(3, received.getInt("signal_pulse_count"))
+            assertFalse(received.getBoolean("new_button_press_verified"))
+            assertEquals(
+                setOf("version", "recorded_at_ms", "outcome", "http_status", "received_bytes",
+                    "signal_frequency_khz", "signal_pulse_count", "new_button_press_verified"),
+                received.keys().asSequence().toSet(),
+            )
+
+            val raw = "{\"format\":\"us\",\"freq\":91,\"data\":[500]}"
+            val error = assertThrows(RemoSignalParseException::class.java) { RemoSignal.parse(raw) }
+            diagnostics.recordReceiveFailure(RemoException(
+                error.message.orEmpty(), error, RemoErrorKind.INVALID_RESPONSE, response = response(raw),
+            ))
+            val rejected = requireNotNull(diagnostics.readLatestReceiveAttempt())
+            assertEquals("INVALID_FIELD", rejected.getString("parser_kind"))
+            assertEquals("freq", rejected.getString("parser_field"))
+            assertEquals(91, rejected.getInt("signal_frequency_khz"))
+            assertFalse(rejected.has("signal_pulse_count"))
+            assertTrue(File(cache, RemoDiagnostics.READ_ERROR_FILE).isFile)
+        }
+    }
+
+    @Test
+    fun unknownParserFieldsAndLargeMalformedBodiesStayOutOfTheCache() {
+        withIsolatedDiagnostics { diagnostics, cache, _ ->
+            val raw = "test-private-payload".repeat(32_768)
+            val parser = RemoSignalParseException(
+                "test-private-parser-message", RemoSignalParseError.MALFORMED_JSON,
+                field = "test-private-field", cause = IllegalArgumentException("test-private-cause"),
+            )
+            diagnostics.recordReceiveFailure(RemoException(
+                "test-private-error", parser, RemoErrorKind.INVALID_RESPONSE, response = response(raw),
+            ))
+            for (name in listOf(RemoDiagnostics.RECEIVE_ATTEMPT_FILE, RemoDiagnostics.READ_ERROR_FILE)) {
+                val file = File(cache, name)
+                val summary = JSONObject(file.readText())
+                assertTrue(file.length() < 1024)
+                assertFalse(summary.toString().contains("test-private"))
+                assertFalse(summary.has("parser_field"))
+                assertEquals("MALFORMED_JSON", summary.getString("parser_kind"))
+                assertEquals(raw.toByteArray().size, summary.getInt("received_bytes"))
             }
         }
     }
 
-    private fun latestAttempt(directory: File) = JSONObject(File(directory, RemoDiagnostics.RECEIVE_ATTEMPT_FILE).readText(Charsets.UTF_8))
-
-    private fun withIsolatedDiagnostics(action: (RemoDiagnostics, File) -> Unit) {
-        val target = InstrumentationRegistry.getInstrumentation().targetContext
-        val temporaryDirectory = File(target.cacheDir, "remo-diagnostics-test-${UUID.randomUUID()}")
-        assertTrue(temporaryDirectory.mkdirs())
-        val isolatedContext = object : ContextWrapper(target) {
-            override fun getFilesDir(): File = temporaryDirectory
-        }
-        try {
-            action(RemoDiagnostics(isolatedContext), temporaryDirectory)
-        } finally {
-            temporaryDirectory.deleteRecursively()
+    @Test
+    fun readDiscardsExpiredFutureDatedAndCorruptSummaries() {
+        withIsolatedDiagnostics { diagnostics, cache, _ ->
+            assertNull(diagnostics.readLatestReceiveAttempt())
+            val file = File(cache, RemoDiagnostics.RECEIVE_ATTEMPT_FILE)
+            diagnostics.recordReceiveAttempt()
+            val fresh = requireNotNull(diagnostics.readLatestReceiveAttempt())
+            assertEquals("started", fresh.getString("outcome"))
+            val now = System.currentTimeMillis()
+            listOf(
+                JSONObject(fresh.toString()).put("recorded_at_ms", now - TimeUnit.HOURS.toMillis(24)).toString(),
+                JSONObject(fresh.toString()).put("recorded_at_ms", now + TimeUnit.HOURS.toMillis(1)).toString(),
+                "not-json",
+                "{} trailing",
+            ).forEach { staleOrCorrupt ->
+                file.writeText(staleOrCorrupt)
+                assertNull(diagnostics.readLatestReceiveAttempt())
+                assertFalse(file.exists())
+            }
         }
     }
 
-    private companion object { const val DIAGNOSTIC_BODY_LIMIT = 512 * 1024 }
+    @Test
+    fun cleanupDeletesLegacyFilesAndExpiredParserSummaries() {
+        withIsolatedDiagnostics { diagnostics, cache, files ->
+            val names = listOf("remo-last-http-response.json", RemoDiagnostics.RECEIVE_ATTEMPT_FILE, RemoDiagnostics.READ_ERROR_FILE)
+            for (name in names) {
+                for (suffix in listOf("", ".bak", ".new")) {
+                    File(files, name + suffix).writeText("test-private-legacy")
+                }
+            }
+            val sendFile = File(files, RemoDiagnostics.SEND_ATTEMPT_FILE).apply { writeText("test-send") }
+            val registeredData = File(files, "test-registered-signal").apply { writeText("test-signal") }
+            val parserFile = File(cache, RemoDiagnostics.READ_ERROR_FILE).apply {
+                val expired = JSONObject().put("version", 1)
+                    .put("recorded_at_ms", System.currentTimeMillis() - TimeUnit.HOURS.toMillis(24))
+                writeText(expired.toString())
+            }
+
+            diagnostics.cleanupReceiveDiagnostics()
+
+            assertEquals(setOf(sendFile.name, registeredData.name), files.list().orEmpty().toSet())
+            assertEquals("test-send", sendFile.readText())
+            assertEquals("test-signal", registeredData.readText())
+            assertFalse(parserFile.exists())
+        }
+    }
+
+    private fun response(body: String, status: Int = 200) = RemoHttpResponse(
+        "GET", status, "test-private-content-type", "test-private-server", body,
+    )
+
+    private fun withIsolatedDiagnostics(action: (RemoDiagnostics, File, File) -> Unit) {
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = File(target.cacheDir, "remo-diagnostics-test-${UUID.randomUUID()}")
+        val cache = File(root, "cache").apply { check(mkdirs()) }
+        val files = File(root, "files").apply { check(mkdirs()) }
+        val isolatedContext = object : ContextWrapper(target) {
+            override fun getCacheDir(): File = cache
+            override fun getFilesDir(): File = files
+        }
+        try {
+            action(RemoDiagnostics(isolatedContext), cache, files)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

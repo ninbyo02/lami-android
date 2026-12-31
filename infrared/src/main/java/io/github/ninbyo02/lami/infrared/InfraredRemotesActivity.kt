@@ -58,6 +58,7 @@ import java.io.IOException
 import io.github.ninbyo02.remotest.RemoDiagnostics
 import io.github.ninbyo02.remotest.RemoErrorKind
 import io.github.ninbyo02.remotest.RemoException
+import io.github.ninbyo02.remotest.RemoHttpResponse
 import io.github.ninbyo02.remotest.RemoLocalClient
 import io.github.ninbyo02.remotest.RemoSignal
 import io.github.ninbyo02.remotest.RemoSignalPlayback
@@ -141,8 +142,7 @@ open class InfraredRemotesActivity : Activity() {
     private var requestFuture: Future<*>? = null
     private var waitingForSignal = false
     private var learningCancellation: AtomicBoolean? = null
-    private var lastReceiveDetail: String? = null
-    private var activeReceiveEndpoint: String? = null
+    private var receiveAttemptAvailable = false
     private lateinit var phoneCapabilities: PhoneIrCapabilities
     private lateinit var status: TextView
     private var errorToast: Toast? = null
@@ -599,10 +599,13 @@ open class InfraredRemotesActivity : Activity() {
                 learningReview.addView(learningTechnical)
                 panel.addView(learningReview)
 
-                lastReceiveDetail = runCatching { diagnostics.readLatestReceiveAttempt()?.let(::savedReceiveDetail) }.getOrNull()
+                receiveAttemptAvailable = readReceiveAttempt() != null
                 receiveDetailsButton = ui.quiet(button("受信の詳しい状況") {
+                    val attempt = readReceiveAttempt()
+                    receiveAttemptAvailable = attempt != null
+                    receiveDetailsButton.isEnabled = receiveAttemptAvailable
                     AlertDialog.Builder(this).setTitle("受信の詳しい状況")
-                        .setMessage(lastReceiveDetail ?: "まだ信号を取得していません。")
+                        .setMessage(attempt?.let(::savedReceiveDetail) ?: "表示できる受信診断がありません。")
                         .setPositiveButton("閉じる", null).show()
                 }).apply { tag = "remote-learning-details" }
                 panel.addView(receiveDetailsButton)
@@ -757,7 +760,7 @@ open class InfraredRemotesActivity : Activity() {
         learningNext.isEnabled = !busy && storageAvailable && selectedDevice() != null && actionName.text.toString().isNotBlank()
         learningEdit.isEnabled = !busy
         learningRetake.isEnabled = !busy
-        receiveDetailsButton.visibility = if (learningStep != 1 || lastReceiveDetail != null) View.VISIBLE else View.GONE
+        receiveDetailsButton.visibility = if (learningStep != 1 || receiveAttemptAvailable) View.VISIBLE else View.GONE
         val signal = captured
         learningReviewSummary.text = if (signal == null) "信号を取得すると、ここで確認できます。" else {
             val candidate = IrRemoteAction("review", "学習した信号", signal,
@@ -1014,14 +1017,13 @@ open class InfraredRemotesActivity : Activity() {
 
     private fun learnSignal() {
         if (busy) return
-        var lastResponse: io.github.ninbyo02.remotest.RemoHttpResponse? = null
-        var lastRecoverableError: io.github.ninbyo02.remotest.RemoException? = null
+        var lastResponse: RemoHttpResponse? = null
+        var lastRecoverableError: RemoException? = null
         val client = try {
             val address = host.text.toString().trim()
             RemoLocalClient(address) { response ->
                 lastRecoverableError = null
                 lastResponse = response
-                diagnostics.recordResponse(response)
             }.also {
                 preferences.edit().putString("host", address).apply()
             }
@@ -1029,12 +1031,10 @@ open class InfraredRemotesActivity : Activity() {
         captured = null
         val cancellation = AtomicBoolean(false)
         learningCancellation = cancellation
-        activeReceiveEndpoint = client.endpoint
-        runCatching { diagnostics.recordReceiveAttempt(client.endpoint) }
+        receiveAttemptAvailable = runCatching { diagnostics.recordReceiveAttempt() }.isSuccess
         waitingForSignal = true
         signalInfo.text = "受信待ち：残り約20秒"
         registrationDiagnosis.text = "元の赤外線リモコンから取得する信号を確認しています。"
-        lastReceiveDetail = "接続先：" + client.endpoint + "\n\n約20秒間、受信データを確認します。元のリモコンをRemoに向けて短く押してください。"
         runRequest("受信待ちです。元のリモコンをRemoに向けて短く押してください。", {
             RemoSignalReceiver.awaitSignal(
                 receive = { client.receive() },
@@ -1045,9 +1045,8 @@ open class InfraredRemotesActivity : Activity() {
                         if (learningCancellation === cancellation && waitingForSignal && !isDestroyed && !isFinishing) {
                             val seconds = ((20_000 - elapsed).coerceAtLeast(0) + 999) / 1000
                             val stage = when (recovery?.kind) {
-                                io.github.ninbyo02.remotest.RemoErrorKind.TIMEOUT,
-                                io.github.ninbyo02.remotest.RemoErrorKind.CONNECTION -> "通信を再確認中"
-                                io.github.ninbyo02.remotest.RemoErrorKind.INVALID_RESPONSE -> "Remoに接続済み・信号を再確認中"
+                                RemoErrorKind.TIMEOUT, RemoErrorKind.CONNECTION -> "通信を再確認中"
+                                RemoErrorKind.INVALID_RESPONSE -> "Remoに接続済み・信号を再確認中"
                                 else -> "受信待ち"
                             }
                             signalInfo.text = "$stage：残り約${seconds}秒"
@@ -1058,31 +1057,19 @@ open class InfraredRemotesActivity : Activity() {
                 onRecoverableError = { error -> lastRecoverableError = error },
             )
         }, onFailure = { error ->
-            activeReceiveEndpoint = null
-            runCatching { diagnostics.recordReceiveFailure(client.endpoint, error, lastResponse) }
+            receiveAttemptAvailable = runCatching { diagnostics.recordReceiveFailure(error, lastResponse) }.isSuccess
             signalInfo.text = "受信データを取得できませんでした。"
-            val message = error.message ?: "受信データを取得できませんでした。"
+            val message = (error as? RemoException)?.message ?: "受信データを取得できませんでした。"
             registrationDiagnosis.text = message + "\n保存済みの信号は変更していません。"
-            lastReceiveDetail = receiveDetail(client.endpoint, lastResponse,
-                message + "\n\n" + error.message.orEmpty())
             report(message, true)
         }) { signal ->
-            activeReceiveEndpoint = null
-            runCatching { diagnostics.recordReceiveResult(client.endpoint, signal, lastResponse) }
+            receiveAttemptAvailable = runCatching { diagnostics.recordReceiveResult(signal, lastResponse) }.isSuccess
             if (signal == null) {
                 signalInfo.text = "約20秒待ちましたが、信号を確認できませんでした。"
                 registrationDiagnosis.text = "保存する新しい信号はありません。元のリモコンを確認してください。"
-                lastReceiveDetail = receiveDetail(client.endpoint, lastResponse,
-                    "約20秒間、受信データを確認できませんでした。\n\n" +
-                        "・元の赤外線リモコンをRemoに向けて短く押してください。\n" +
-                        "・リモコンの電池、Remoとの距離や向き、同じWi-FiとIPアドレスを確認してください。\n" +
-                        "・無線式やBluetooth式のリモコンは学習できません。\n\n" +
-                        "HTTP 404だけで、未受信や非対応機種だと断定することはできません。")
                 report("信号を確認できませんでした。学習欄の「受信の詳しい状況」を確認し、もう一度お試しください。")
             } else {
                 showSignal(signal)
-                lastReceiveDetail = receiveDetail(client.endpoint, lastResponse,
-                    "信号を取得しました。Remoが最後に受信した信号です。新しいボタンを押す前の信号が残る場合もあるため、目的の操作か確認して登録してください。")
                 report("信号を取得しました。ボタン名を入力して登録してください。")
             }
         }
@@ -1551,11 +1538,12 @@ open class InfraredRemotesActivity : Activity() {
         saved.exceptionOrNull()?.let { actionList.addView(text(it.message.orEmpty(), 13)) }
     }
 
+    private fun readReceiveAttempt() = runCatching { diagnostics.readLatestReceiveAttempt() }.getOrNull()
+
     private fun savedReceiveDetail(saved: org.json.JSONObject): String = buildString {
-        append("前回の受信確認\n日時：")
+        append("受信確認\n日時：")
         append(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault())
             .format(java.util.Date(saved.optLong("recorded_at_ms"))))
-        append("\n接続先：").append(saved.optString("endpoint"))
         append("\n結果：").append(when (saved.optString("outcome")) {
             "started" -> "終了結果は記録されていません"
             "success" -> "信号を取得（新しいボタンの信号かは未確認）"
@@ -1563,31 +1551,21 @@ open class InfraredRemotesActivity : Activity() {
             "cancelled" -> "取り消し"
             else -> "取得できませんでした"
         })
-        if (!saved.isNull("http_status")) append("\nHTTP：").append(saved.optInt("http_status"))
-        if (!saved.isNull("server")) append("\nServer：").append(saved.optString("server"))
+        if (!saved.isNull("http_status")) append("\nHTTP ").append(saved.optInt("http_status"))
+        if (!saved.isNull("received_bytes")) append("\n応答サイズ：").append(saved.optInt("received_bytes")).append(" byte")
         if (!saved.isNull("error_kind")) append("\n種別：").append(saved.optString("error_kind"))
-        if (!saved.isNull("error_message")) append("\n\n").append(saved.optString("error_message"))
-        if (!saved.isNull("cause_message")) append("\n原因：").append(saved.optString("cause_message"))
-        if (!saved.isNull("body")) append("\n\n応答の先頭：\n").append(saved.optString("body").take(1_024))
+        if (!saved.isNull("parser_kind")) append("\n解析エラー：").append(saved.optString("parser_kind"))
+        if (!saved.isNull("parser_field")) append("\n対象項目：").append(saved.optString("parser_field"))
+        if (!saved.isNull("signal_frequency_khz")) append("\n周波数：").append(saved.optInt("signal_frequency_khz")).append(" kHz")
+        if (!saved.isNull("signal_pulse_count")) append("\n区間数：").append(saved.optInt("signal_pulse_count"))
         saved.optJSONObject("last_http_response")?.let { previous ->
             append("\n\n通信エラーより前の最後の応答：HTTP ").append(previous.optInt("http_status"))
-            if (!previous.isNull("server")) append("\nServer：").append(previous.optString("server"))
-            if (!previous.isNull("body")) append("\n応答の先頭：\n").append(previous.optString("body").take(1_024))
+            append("・").append(previous.optInt("received_bytes")).append(" byte")
         }
-    }
-
-    private fun receiveDetail(
-        endpoint: String,
-        response: io.github.ninbyo02.remotest.RemoHttpResponse?,
-        message: String,
-    ): String = buildString {
-        append(message)
-        append("\n\n接続先：").append(endpoint)
-        response?.let {
-            append("\n最後の応答：HTTP ").append(it.statusCode)
-            append("\nServer：").append(it.server ?: "不明")
-            append("\n応答サイズ：").append(it.receivedBytes).append(" byte")
-            if (it.body.isNotBlank()) append("\n\n応答の先頭：\n").append(it.body.take(1_024))
+        when (saved.optString("outcome")) {
+            "no_signal" -> append("\n\n元の赤外線リモコンをRemoへ向けて短く押してください。電池、Remoとの距離や向き、同じWi-FiとIPアドレスを確認してください。")
+            "success" -> append("\n\nRemoのバッファには以前の信号が残る場合があります。目的の操作か確認して登録してください。")
+            else -> Unit
         }
     }
 
@@ -1595,10 +1573,7 @@ open class InfraredRemotesActivity : Activity() {
         if (!waitingForSignal) return
         requestGeneration++
         learningCancellation?.set(true)
-        activeReceiveEndpoint?.let { endpoint ->
-            runCatching { diagnostics.recordReceiveFailure(endpoint, InterruptedException(message)) }
-        }
-        activeReceiveEndpoint = null
+        receiveAttemptAvailable = runCatching { diagnostics.recordReceiveFailure(InterruptedException()) }.isSuccess
         requestFuture?.cancel(true)
         requestFuture = null
         waitingForSignal = false
@@ -1607,7 +1582,6 @@ open class InfraredRemotesActivity : Activity() {
         captured = null
         signalInfo.text = message
         registrationDiagnosis.text = "受信待ちを中止しました。新しい信号は登録していません。"
-        lastReceiveDetail = message + "\n新しい信号は登録していません。"
         report(message)
         updateEnabled()
     }
@@ -3125,11 +3099,7 @@ open class InfraredRemotesActivity : Activity() {
         updateEnabled()
         report(message)
         requestFuture = worker.submit {
-            val result = runCatching(work).onFailure { error ->
-                if (error is RemoException && error.kind == RemoErrorKind.INVALID_RESPONSE) {
-                    runCatching { diagnostics.recordFailure(error) }
-                }
-            }
+            val result = runCatching(work)
             runOnUiThread {
                 if (generation != requestGeneration || isDestroyed || isFinishing) return@runOnUiThread
                 requestFuture = null
@@ -3192,7 +3162,7 @@ open class InfraredRemotesActivity : Activity() {
         learningCard?.visibility = if (learning) View.VISIBLE else View.GONE
         learnButton.isEnabled = hasTarget && learning && host.text.toString().isNotBlank()
         cancelLearnButton.isEnabled = busy && waitingForSignal
-        receiveDetailsButton.isEnabled = !busy && lastReceiveDetail != null
+        receiveDetailsButton.isEnabled = !busy && receiveAttemptAvailable
         saveButton.isEnabled = hasTarget && learning && captured != null
         compatibilityCard?.visibility = if (!learning && selectedDevice()?.category == "照明") View.VISIBLE else View.GONE
         compatibilityButton.isEnabled = hasTarget && !learning && selectedDevice()?.category == "照明" && emitterAvailable &&
