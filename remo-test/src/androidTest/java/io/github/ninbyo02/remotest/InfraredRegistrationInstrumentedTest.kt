@@ -7,7 +7,6 @@ import android.content.pm.PackageManager
 import android.hardware.ConsumerIrManager
 import android.os.Bundle
 import android.os.SystemClock
-import android.util.AtomicFile
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -23,7 +22,6 @@ import io.github.ninbyo02.lami.infrared.InfraredRemoteStore
 import io.github.ninbyo02.lami.infrared.InfraredRemotesActivity
 import io.github.ninbyo02.lami.infrared.IrPlaybackMode
 import io.github.ninbyo02.lami.infrared.PhoneInfraredSender
-import java.io.File
 import java.io.InputStream
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -32,7 +30,6 @@ import java.util.UUID
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -57,10 +54,7 @@ class InfraredRegistrationInstrumentedTest {
         val hadSelection = preferences.contains("selected_device_id")
         val originalSelection = preferences.getString("selected_device_id", null)
         val fixtureName = "登録テスト ${UUID.randomUUID()}"
-        val diagnosticSnapshots = listOf("remo-last-http-response.json", RemoDiagnostics.RECEIVE_ATTEMPT_FILE).associate { name ->
-            val file = File(target.filesDir, name)
-            file to file.takeIf { it.isFile }?.readBytes()
-        }
+        val diagnostics = ReceiveDiagnosticSnapshot(target)
         var fixtureId: String? = null
         var activity: InfraredRemotesActivity? = null
         var operationActivity: InfraredRemotesActivity? = null
@@ -197,26 +191,7 @@ class InfraredRegistrationInstrumentedTest {
                             check(editor.commit()) { "機器選択を復元できませんでした。" }
                         }
                     },
-                    {
-                        diagnosticSnapshots.forEach { (file, original) ->
-                            val recorded = file.takeIf { it.isFile }?.let { JSONObject(it.readText()) }
-                            if (recorded != null && (recorded.optString("server") == server.marker ||
-                                    recorded.optString("endpoint") == "http://${server.host}/messages")) {
-                                val atomic = AtomicFile(file)
-                                if (original == null) atomic.delete()
-                                else {
-                                    val output = atomic.startWrite()
-                                    try {
-                                        output.write(original)
-                                        atomic.finishWrite(output)
-                                    } catch (error: Throwable) {
-                                        atomic.failWrite(output)
-                                        throw error
-                                    }
-                                }
-                            }
-                        }
-                    },
+                    diagnostics::restore,
                 )
                 var cleanupFailure: Throwable? = null
                 cleanup.forEach { action ->

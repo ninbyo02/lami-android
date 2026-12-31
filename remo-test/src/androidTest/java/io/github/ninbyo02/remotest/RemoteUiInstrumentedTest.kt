@@ -11,7 +11,6 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Looper
 import android.os.SystemClock
-import android.util.AtomicFile
 import android.view.View
 import android.view.ViewGroup
 import android.view.inspector.WindowInspector
@@ -177,11 +176,26 @@ class RemoteUiInstrumentedTest {
         onMain { visibleClick(activity, "remote-learning-details") }
         instrumentation.waitForIdleSync()
         onMain {
-            val text = popupTexts()
+            val close = popupButton("閉じる")
+            val text = close.rootView.findViewById<TextView>(android.R.id.message).text.toString()
             assertTrue("HTTP404を診断に表示しません。", text.replace(" ", "").contains("HTTP404"))
-            assertTrue("元の応答を診断に表示しません。", text.contains("not a Remo endpoint"))
-            popupButton("閉じる").performClick()
+            assertFalse("元の応答が診断に表示されています。", text.contains("not a Remo endpoint"))
+            assertFalse("接続先が診断に表示されています。", text.contains(f.server.host))
+            assertFalse("Serverヘッダが診断に表示されています。", text.contains("NativeUi/404"))
+            close.performClick()
         }
+        val latestFile = File(f.context.cacheDir, RemoDiagnostics.RECEIVE_ATTEMPT_FILE)
+        val expired = JSONObject(latestFile.readText())
+            .put("recorded_at_ms", System.currentTimeMillis() - TimeUnit.HOURS.toMillis(24))
+        latestFile.writeText(expired.toString())
+        onMain { visibleClick(activity, "remote-learning-details") }
+        instrumentation.waitForIdleSync()
+        onMain {
+            val close = popupButton("閉じる")
+            assertEquals("表示できる受信診断がありません。", close.rootView.findViewById<TextView>(android.R.id.message).text.toString())
+            close.performClick()
+        }
+        assertFalse("期限切れの受信診断が残っています。", latestFile.exists())
         assertNull("不明な404を自動で再取得しました。", f.server.requests.poll(500, TimeUnit.MILLISECONDS))
         assertEquals(f.generic, f.store.load().single { it.id == f.generic.id })
         assertEquals(0, f.infraredCalls.get())
@@ -460,8 +474,7 @@ class RemoteUiInstrumentedTest {
         val store = InfraredRemoteStore(preferences); val baseline = store.load()
         val hadSelection = preferences.contains(SELECTION_KEY); val selection = preferences.getString(SELECTION_KEY, null)
         val hadHost = preferences.contains("host"); val host = preferences.getString("host", null)
-        val diagnostics = listOf("remo-last-http-response.json", "remo-last-read-error.json", RemoDiagnostics.RECEIVE_ATTEMPT_FILE)
-            .associate { name -> File(context.filesDir, name).let { it to it.takeIf(File::isFile)?.readBytes() } }
+        val diagnostics = ReceiveDiagnosticSnapshot(context)
         val names = listOf("電源", "リビングの天井照明を普段の明るさで点灯する長い操作名", "入力切替", "音量を少し上げる", "ディスク再生", "停止", "常夜灯をとても暗い明るさに変更する追加の長い名前")
         val generic = IrRemoteDevice(UUID.randomUUID().toString(), "長い名前のあるリビング用リモコン", "その他", names.map {
             IrRemoteAction(UUID.randomUUID().toString(), it, signal, IrPlaybackMode.ORIGINAL)
@@ -489,16 +502,7 @@ class RemoteUiInstrumentedTest {
                     if (preferences.getString("host", null) == server.host) { if (hadHost) editor.putString("host", host) else editor.remove("host") }
                     check(editor.commit())
                 },
-                { diagnostics.forEach { (file, original) ->
-                    val current = file.takeIf(File::isFile)?.let { JSONObject(it.readText()) }
-                    if (current != null && (current.optString("server") == server.marker || current.optString("endpoint") == "http://${server.host}/messages")) {
-                        val atomic = AtomicFile(file)
-                        if (original == null) atomic.delete() else {
-                            val output = atomic.startWrite()
-                            try { output.write(original); atomic.finishWrite(output) } catch (error: Throwable) { atomic.failWrite(output); throw error }
-                        }
-                    }
-                } },
+                diagnostics::restore,
             )
             var cleanupFailure: Throwable? = null
             cleanup.forEach { action -> runCatching(action).exceptionOrNull()?.let { error -> if (cleanupFailure == null) cleanupFailure = error else cleanupFailure?.addSuppressed(error) } }
