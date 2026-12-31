@@ -10,8 +10,6 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.nio.channels.FileChannel
 import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicInteger
-import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -27,7 +25,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
-import org.json.JSONArray
 import org.pytorch.executorch.EValue
 import org.pytorch.executorch.Module
 import org.pytorch.executorch.Tensor
@@ -127,6 +124,7 @@ internal class LamiQwenAuditionRuntime private constructor(
     internal val usesBf16DiagnosticHeads: Boolean,
     private val realtimeAssets: LamiQwenRealtimeAssets?,
     private val tailStudent: LamiQwenTailStudent?,
+    private val attemptDiagnostics: LamiQwenAttemptDiagnostics?,
 ) {
     internal val usesRealtime: Boolean get() = realtimeAssets != null
     internal val supportsCodecPipeline: Boolean get() = usesRealtime && realtimeSchedule == "overlap"
@@ -158,20 +156,11 @@ internal class LamiQwenAuditionRuntime private constructor(
             requireNotNull(value.toIntOrNull()).also { require(it in 1..8) }
         } ?: 2
     } else null
-    @Volatile private var activeRealtimeTiming: RealtimeTiming? = null
-    private val realtimeTimingHistory = ArrayDeque<RealtimeTiming>()
-    private var nextRealtimeTiming = 0L
+    private val activeRealtimeTiming: LamiQwenRealtimeTiming? get() = attemptDiagnostics?.latestTiming
     private val completedSegments = AtomicLong()
     private val completedCodecFrames = AtomicLong()
     private val decodedWaveformSamples = AtomicLong()
     private val fullDecoderFallbacks = AtomicLong()
-    private val lastAttemptFrames = AtomicInteger()
-    @Volatile private var lastAttemptStatus = "not_started"
-    @Volatile private var lastAttemptCodes = LongArray(128 * CODE_GROUPS)
-    @Volatile private var lastAttemptTokenIds = IntArray(0)
-    @Volatile private var lastAttemptPrefillSha = ""
-    @Volatile private var lastAttemptFirstHidden = FloatArray(0)
-    @Volatile private var lastAttemptFirstLogits = FloatArray(0)
     private val root = bundle.root
     private val head = Matrix(root.resolve("main.head.f32"), 3072)
     private val embedding = Matrix(root.resolve("main.embedding.f32"), 3072)
@@ -251,25 +240,7 @@ internal class LamiQwenAuditionRuntime private constructor(
             put("cross_segment_pipeline", supportsCodecPipeline)
             put("experimental_tail", tailStudent?.diagnostics() ?: JSONObject.NULL)
         }
-        if (usesRealtime && includeAttempt) {
-            val count = lastAttemptFrames.get()
-            val codes = lastAttemptCodes
-            put("last_attempt_status", lastAttemptStatus)
-            put("last_attempt_frames", count)
-            put("last_attempt_codes", JSONArray().apply {
-                repeat(count) { frame -> put(JSONArray().apply {
-                    repeat(CODE_GROUPS) { group -> put(codes[frame * CODE_GROUPS + group]) }
-                }) }
-            })
-            put("last_attempt_token_ids", JSONArray(lastAttemptTokenIds.toList()))
-            put("last_attempt_prefill_sha256_f32le", lastAttemptPrefillSha)
-            put("last_attempt_first_hidden", JSONArray(lastAttemptFirstHidden.toList()))
-            put("last_attempt_first_main_logits", JSONArray(lastAttemptFirstLogits.toList()))
-            put("sampler_seed", 42)
-            put("process_scheduler", qwenOwnScheduling())
-            val timings = synchronized(realtimeTimingHistory) { realtimeTimingHistory.toList() }
-            put("recent_attempt_timings", JSONArray().apply { timings.forEach { put(it.snapshot()) } })
-        }
+        if (includeAttempt) attemptDiagnostics?.appendTo(this, ::qwenOwnScheduling)
         put("waveform_threads", if (usesRealtime && statefulWaveform?.backend == "executorch_cpu")
             realtimeWaveformThreads else JSONObject.NULL)
         put("waveform_backend", statefulWaveform?.backend ?: JSONObject.NULL)
@@ -283,91 +254,18 @@ internal class LamiQwenAuditionRuntime private constructor(
         (predictor as? LamiQwenRealtimePredictorStage)?.let { put("predictor", JSONObject(it.diagnostics())) }
     }
 
-    /** Bounded wall-clock stage measurements; busy stages may overlap and must not be added as elapsed time. */
-    private class RealtimeTiming(val sequence: Long) {
-        val startedNs = System.nanoTime()
-        private val generationScheduler = qwenOwnScheduling()
-        @Volatile var frontendEndNs = 0L
-        @Volatile var prefillEndNs = 0L
-        @Volatile var firstCodeNs = 0L
-        @Volatile var eosNs = 0L
-        @Volatile var codesReturnedNs = 0L
-        @Volatile var firstEmitNs = 0L
-        @Volatile var lastEmitReturnedNs = 0L
-        @Volatile var talkerBusyNs = 0L
-        @Volatile var predictorBusyNs = 0L
-        @Volatile var predictorForwardNs = 0L
-        @Volatile var predictorHeadNs = 0L
-        @Volatile var predictorSampleNs = 0L
-        @Volatile var predictorEmbeddingNs = 0L
-        @Volatile var codesFirstReport: QwenCodesFirstPcmReport? = null
-        private var decoderBusyNs = 0L
-        private val decodeBatches = ArrayList<LongArray>(16)
-
-        @Synchronized
-        fun decoded(started: Long, ended: Long, frames: Int) {
-            decoderBusyNs += ended - started
-            // The model accepts at most128 frames. Bound even diagnostic-only callers.
-            if (decodeBatches.size < 128) decodeBatches += longArrayOf(started, ended, frames.toLong())
-        }
-
-        @Synchronized
-        fun snapshot(): JSONObject = JSONObject().apply {
-            fun millis(absoluteNs: Long): Any =
-                if (absoluteNs == 0L) JSONObject.NULL else (absoluteNs - startedNs) / 1e6
-            put("sequence", sequence)
-            put("generation_scheduler", generationScheduler)
-            put("time_origin", "segment_generation_start")
-            put("generation_start_monotonic_ns", startedNs)
-            put("frontend_end_ms", millis(frontendEndNs))
-            put("prefill_end_ms", millis(prefillEndNs))
-            put("first_codec_frame_ms", millis(firstCodeNs))
-            put("codec_eos_ms", millis(eosNs))
-            put("codes_returned_ms", millis(codesReturnedNs))
-            put("first_decode_start_ms", millis(decodeBatches.firstOrNull()?.get(0) ?: 0L))
-            put("first_decode_end_ms", millis(decodeBatches.firstOrNull()?.get(1) ?: 0L))
-            put("last_decode_end_ms", millis(decodeBatches.lastOrNull()?.get(1) ?: 0L))
-            put("first_emit_ms", millis(firstEmitNs))
-            put("last_emit_returned_ms", millis(lastEmitReturnedNs))
-            put("code_busy_times_complete", eosNs != 0L)
-            put("talker_busy_ms", talkerBusyNs / 1e6)
-            put("predictor_busy_ms", predictorBusyNs / 1e6)
-            put("predictor_forward_ms", predictorForwardNs / 1e6)
-            put("predictor_heads_ms", predictorHeadNs / 1e6)
-            put("predictor_sampling_ms", predictorSampleNs / 1e6)
-            put("predictor_embedding_ms", predictorEmbeddingNs / 1e6)
-            put("decoder_busy_ms", decoderBusyNs / 1e6)
-            codesFirstReport?.let { report ->
-                put("codes_first_total_frames", report.totalFrames)
-                put("codes_first_release_after_decoded_frames", report.firstEmitAfterDecodedFrames)
-                put("codes_first_observed_full_batches_at_release", report.observedFullBatchesAtRelease)
-                put("codes_first_worst_decode_ms_per_frame_at_release", report.worstNanosPerFrameAtRelease / 1e6)
-            }
-            put("decoder_batches", JSONArray().apply {
-                decodeBatches.forEach { batch -> put(JSONObject()
-                    .put("start_ms", millis(batch[0])).put("end_ms", millis(batch[1]))
-                    .put("busy_ms", (batch[1] - batch[0]) / 1e6).put("codec_frames", batch[2])) }
-            })
-        }
-    }
-
-    private fun beginRealtimeTiming(): RealtimeTiming = RealtimeTiming(nextRealtimeTiming++).also {
-        activeRealtimeTiming = it
-        synchronized(realtimeTimingHistory) {
-            if (realtimeTimingHistory.size == 8) realtimeTimingHistory.removeFirst()
-            realtimeTimingHistory.addLast(it)
-        }
-    }
+    private fun beginRealtimeTiming(): LamiQwenRealtimeTiming =
+        attemptDiagnostics?.begin(::qwenOwnScheduling) ?: LamiQwenRealtimeTiming()
 
     private fun timedStatefulDecode(
         decoder: LamiQwenStreamingWaveform,
         batch: LongArray,
-        timing: RealtimeTiming? = if (usesRealtime) activeRealtimeTiming else null,
+        timing: LamiQwenRealtimeTiming? = activeRealtimeTiming,
     ): FloatArray {
-        if (timing == null) return decoder.append(batch)
+        if (timing?.details == null) return decoder.append(batch)
         val started = System.nanoTime()
         try { return decoder.append(batch) }
-        finally { timing.decoded(started, System.nanoTime(), batch.size / CODE_GROUPS) }
+        finally { timing.details?.decoded(started, System.nanoTime(), batch.size / CODE_GROUPS) }
     }
 
     suspend fun prewarmWaveform(checkActive: suspend () -> Unit) {
@@ -477,7 +375,7 @@ internal class LamiQwenAuditionRuntime private constructor(
     }
 
     private class CodecPipelineWork(val text: String) {
-        val timing = CompletableDeferred<RealtimeTiming>()
+        val timing = CompletableDeferred<LamiQwenRealtimeTiming>()
     }
 
     /** Keeps the codec owner ahead of the waveform tail without resetting a decoder in use. */
@@ -534,14 +432,15 @@ internal class LamiQwenAuditionRuntime private constructor(
             },
             emit = { samples ->
                 val timing = activeRealtimeTiming
-                if (timing != null && timing.firstEmitNs == 0L) timing.firstEmitNs = System.nanoTime()
+                val details = timing?.details
+                if (details != null && details.firstEmitNs == 0L) details.firstEmitNs = System.nanoTime()
                 emit(samples)
-                timing?.lastEmitReturnedNs = System.nanoTime()
+                timing?.details?.lastEmitReturnedNs = System.nanoTime()
             },
             allowPartialPlayback = allowPartialPlayback,
         )
         decoder.finish()
-        activeRealtimeTiming?.codesFirstReport = report
+        activeRealtimeTiming?.details?.codesFirstReport = report
     }
 
     private suspend fun streamEarlySynthesis(
@@ -551,7 +450,7 @@ internal class LamiQwenAuditionRuntime private constructor(
         config: QwenEarlyPcmConfig,
         emit: suspend (FloatArray) -> Unit,
         codecFeed: QwenCodecSegmentFeed? = null,
-        ownedTiming: RealtimeTiming? = null,
+        ownedTiming: LamiQwenRealtimeTiming? = null,
     ) {
         require(config.sampleRate == LamiPcmContract.SAMPLE_RATE &&
             config.samplesPerFrame == LamiQwenBundleContract.SAMPLES_PER_FRAME &&
@@ -576,7 +475,7 @@ internal class LamiQwenAuditionRuntime private constructor(
                 { batch: LongArray ->
                     if (firstBatch) trace?.mark("qwen_waveform_decode_start")
                     timedStatefulDecode(waveform, batch,
-                        ownedTiming ?: if (usesRealtime) activeRealtimeTiming else null).also { samples ->
+                        ownedTiming ?: activeRealtimeTiming).also { samples ->
                         if (usesRealtime) decodedWaveformSamples.addAndGet(samples.size.toLong())
                         if (firstBatch && samples.isNotEmpty()) {
                             trace?.mark("qwen_first_decoded_pcm")
@@ -587,10 +486,11 @@ internal class LamiQwenAuditionRuntime private constructor(
             },
             decodeFull = ::decodeFallbackPcm,
             emit = { samples ->
-                val timing = ownedTiming ?: if (usesRealtime) activeRealtimeTiming else null
-                if (timing != null && timing.firstEmitNs == 0L) timing.firstEmitNs = System.nanoTime()
+                val timing = ownedTiming ?: activeRealtimeTiming
+                val details = timing?.details
+                if (details != null && details.firstEmitNs == 0L) details.firstEmitNs = System.nanoTime()
                 emit(samples)
-                timing?.lastEmitReturnedNs = System.nanoTime()
+                timing?.details?.lastEmitReturnedNs = System.nanoTime()
             },
             finishDecoder = { decoder?.finish() },
             readyAfterEos = { total, buffered ->
@@ -962,27 +862,29 @@ internal class LamiQwenAuditionRuntime private constructor(
         firstBatchFrames: Int,
         batchFrames: Int,
         checkActive: suspend () -> Unit,
-        timing: RealtimeTiming?,
+        timing: LamiQwenRealtimeTiming?,
         emit: suspend (LongArray) -> Unit,
     ): LongArray {
         require(firstBatchFrames > 0 && batchFrames > 0)
         var emitted = 0
-        val onPrefill: (() -> Unit)? = if (usesRealtime) {
-            { timing?.prefillEndNs = System.nanoTime() }
+        val onPrefill: (() -> Unit)? = if (timing?.details != null) {
+            { timing.details?.prefillEndNs = System.nanoTime() }
         } else null
-        val onCodeTiming: ((Long, Long) -> Unit)? = if (usesRealtime) {
-            { talker, predictor -> timing?.apply {
-                talkerBusyNs = talker
-                predictorBusyNs = predictor
-            }; Unit }
+        val onCodeTiming: ((Long, Long) -> Unit)? = if (timing?.details != null) {
+            { talker, predictor ->
+                timing.details?.talkerBusyNs = talker
+                timing.details?.predictorBusyNs = predictor
+            }
         } else null
-        val onPredictorTiming: ((LamiQwenPredictorTiming) -> Unit)? = if (usesRealtime) {
-            { parts -> timing?.apply {
-                predictorForwardNs = parts.forwardNanos
-                predictorHeadNs = parts.headNanos
-                predictorSampleNs = parts.sampleNanos
-                predictorEmbeddingNs = parts.embeddingNanos
-            }; Unit }
+        val onPredictorTiming: ((LamiQwenPredictorTiming) -> Unit)? = if (timing?.details != null) {
+            { parts ->
+                timing.details?.apply {
+                    predictorForwardNs = parts.forwardNanos
+                    predictorHeadNs = parts.headNanos
+                    predictorSampleNs = parts.sampleNanos
+                    predictorEmbeddingNs = parts.embeddingNanos
+                }
+            }
         } else null
         val frames = generateCodes(text, onPrefill, onCodeTiming, onPredictorTiming, checkActive,
             timingOverride = timing) { prefix ->
@@ -993,7 +895,7 @@ internal class LamiQwenAuditionRuntime private constructor(
             }
         }
         if (emitted < frames.size) emit(packCodes(frames.subList(emitted, frames.size)))
-        if (usesRealtime) timing?.codesReturnedNs = System.nanoTime()
+        timing?.details?.codesReturnedNs = System.nanoTime()
         return packCodes(frames)
     }
 
@@ -1316,31 +1218,17 @@ internal class LamiQwenAuditionRuntime private constructor(
         checkActive: suspend () -> Unit,
         schedule: StageOverlap? = null,
         lane: Int = 0,
-        timingOverride: RealtimeTiming? = null,
+        timingOverride: LamiQwenRealtimeTiming? = null,
         onFrame: (suspend (List<LongArray>) -> Unit)? = null,
     ): List<LongArray> {
         val timing = timingOverride ?: if (usesRealtime) beginRealtimeTiming() else null
+        val attempt = timing?.takeIf { it.details != null }
         val trace = if (lane == 0) currentCoroutineContext()[LiveConversationTtsTrace] else null
         val capacity = LamiQwenBundleContract.MAIN_CAPACITY
         trace?.mark("qwen_frontend_start")
         val prepared = frontend.prepare(text, capacity)
-        if (usesRealtime) {
-            lastAttemptFrames.set(0)
-            lastAttemptCodes = LongArray(128 * CODE_GROUPS)
-            lastAttemptStatus = "generating"
-            lastAttemptTokenIds = prepared.tokenIds.copyOf()
-            lastAttemptFirstHidden = FloatArray(0)
-            lastAttemptFirstLogits = FloatArray(0)
-            val digest = MessageDigest.getInstance("SHA-256")
-            val bytes = ByteBuffer.allocate(WIDTH * Float.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
-            for (input in prepared.prefill) {
-                bytes.clear()
-                input.forEach { bytes.putInt(it.toRawBits()) }
-                digest.update(bytes.array())
-            }
-            lastAttemptPrefillSha = digest.digest().joinToString("") { "%02x".format(it) }
-        }
-        timing?.frontendEndNs = System.nanoTime()
+        if (attempt != null) attemptDiagnostics?.recordInput(attempt, prepared.tokenIds, prepared.prefill)
+        timing?.details?.frontendEndNs = System.nanoTime()
         if (lane == 0) main.reset() else (main as LamiQwenLiteRtTalker).resetSecondary()
         suspend fun talkerStep(input: FloatArray, position: Int): FloatArray {
             if (schedule == null) return main.step(input, position, checkActive)
@@ -1384,9 +1272,8 @@ internal class LamiQwenAuditionRuntime private constructor(
             stageStarted = if (onCodeTiming == null) 0L else System.nanoTime()
             val allowed = if (frame >= 2) codecWithEos else codecAllowed
             val mainLogits = head.logits(hidden)
-            if (usesRealtime && frame == 0) {
-                lastAttemptFirstHidden = hidden.copyOf()
-                lastAttemptFirstLogits = mainLogits.copyOf()
+            if (attempt != null && frame == 0) {
+                attemptDiagnostics?.recordFirstScores(attempt, hidden, mainLogits)
             }
             val token = sampler.choose(mainLogits, allowed, seen)
             if (onCodeTiming != null) talkerNanos += System.nanoTime() - stageStarted
@@ -1394,7 +1281,7 @@ internal class LamiQwenAuditionRuntime private constructor(
                 timing?.eosNs = System.nanoTime()
                 trace?.mark("qwen_codec_eos")
                 if (usesRealtime) {
-                    lastAttemptStatus = "eos"
+                    if (attempt != null) attemptDiagnostics?.finish(attempt, "eos")
                     completedSegments.incrementAndGet()
                     completedCodecFrames.addAndGet(frames.size.toLong())
                     Log.i(TAG, "qwen_realtime_eos frames=${frames.size} codebooks=16 text_chars=${text.length}")
@@ -1469,12 +1356,9 @@ internal class LamiQwenAuditionRuntime private constructor(
             if (schedule == null) predictFrame() else schedule.predictor { predictFrame() }
             if (onCodeTiming != null) predictorNanos += System.nanoTime() - stageStarted
             frames += row
-            if (usesRealtime) {
-                row.copyInto(lastAttemptCodes, frame * CODE_GROUPS)
-                lastAttemptFrames.set(frames.size)
-            }
+            if (attempt != null) attemptDiagnostics?.recordFrame(attempt, row)
             if (frames.size == 1) {
-                timing?.firstCodeNs = System.nanoTime()
+                timing?.details?.firstCodeNs = System.nanoTime()
                 trace?.mark("qwen_first_codec_frame")
             }
             onFrame?.invoke(frames)
@@ -1486,13 +1370,14 @@ internal class LamiQwenAuditionRuntime private constructor(
             }
         }
         if (usesRealtime) {
-            lastAttemptStatus = "frame_limit"
+            if (attempt != null) attemptDiagnostics?.finish(attempt, "frame_limit")
             throw QwenCodecFrameLimitException()
         }
         error("Qwen3-TTS が区間内で音声合成を完了できませんでした")
     }
 
     fun close() {
+        attemptDiagnostics?.close()
         closeStatefulWaveform()
         listOfNotNull(tailStudent, gpuWaveform, speechDecoder, pairedPredictor, predictor, main).forEach { runCatching { it.close() } }
         pairedPredictor = null
@@ -1538,8 +1423,10 @@ internal class LamiQwenAuditionRuntime private constructor(
             manageWaveformResidency: Boolean = false,
             allowStatefulWaveform: Boolean = false,
             realtimeAssets: LamiQwenRealtimeAssets? = null,
+            attemptDiagnostics: LamiQwenAttemptDiagnostics? = null,
             checkActive: suspend () -> Unit,
         ): LamiQwenAuditionRuntime {
+            require(attemptDiagnostics == null || realtimeAssets != null)
             require(realtimeAssets == null || (gpuBundle == null && openTalker == null && openPredictor == null &&
                 !loadWaveformDecoder && optimizePredictor && !preferBf16Predictor))
             require(gpuBundle == null || (openTalker == null && openPredictor == null && !loadWaveformDecoder))
@@ -1635,7 +1522,8 @@ internal class LamiQwenAuditionRuntime private constructor(
                     LamiQwenAuditionRuntime(bundle, main, predictor, decoder, gpuWaveform, waveformFactory, statefulBundle,
                         gpuBundle.takeIf { BuildConfig.DEBUG && bf16 != null },
                         loadWaveformDecoder || gpuBundle != null || realtimeAssets != null, talkerCandidate, candidate, optimizePredictor,
-                        delta != null, batched != null || int8 != null, int8 != null, bf16 != null, useBf16DiagnosticHeads, realtimeAssets, tailStudent)
+                        delta != null, batched != null || int8 != null, int8 != null, bf16 != null,
+                        useBf16DiagnosticHeads, realtimeAssets, tailStudent, attemptDiagnostics)
                 }
                 checkActive()
                 if (realtimeAssets != null) Log.i(TAG,
