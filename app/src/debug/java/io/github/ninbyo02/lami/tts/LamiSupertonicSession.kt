@@ -134,8 +134,10 @@ internal class LamiSupertonicSession(
      * the global denoising pass. The callback blocks on downstream consumption,
      * so the first audio can play while later windows of this sentence decode.
      */
-    override suspend fun stream(text: String, emit: suspend (FloatArray) -> Unit) =
-        stream(text, LamiSupertonicVocoderWindowPolicy.select(text, vocoderChunkFrames, adaptiveWindow), emit)
+    override suspend fun stream(text: String, emit: suspend (FloatArray) -> Unit) {
+        val configuredFrames = if (adaptiveWindow) null else vocoderChunkFrames
+        stream(text, LamiSupertonicVocoderWindowPolicy.select(text, configuredFrames), emit)
+    }
 
     /** Per-request diagnostic override, independent of the optional adaptive policy. */
     suspend fun stream(text: String, vocoderChunkFrames: Int, emit: suspend (FloatArray) -> Unit) {
