@@ -1224,114 +1224,63 @@ class OllamaViewModel(
             userTextForDeviceTime?.let(::isExplicitDeviceTimeQuestion) == true && deviceTimeSharing.first()
         ) DeviceTimeTool() else null
         deviceTimeTool?.advertise(request)
-        val textBuilder = StringBuilder()
         val codexSpeech = codexSettings?.let { CodexSpeechTranscript() }
-        var finishReason: String
-        var finalUsage: OpenAiCompatibleStreamUsage? = null
-        var codexReport: String? = null
-        var codexHtmlManifest: String? = null
-        var responseModel: String? = null
-        var timeToFirstTokenMs: Long? = null
-        var assistantUpdateCount = 0
-        var latestFlushedText: String? = null
-        var lastUiUpdateAtMs = 0L
-        val streamingUiUpdateIntervalMs = 80L
-        val priorityFlushChars = setOf('。', '、', '！', '？', '\n')
         var deviceTimeSent = false
-
-        while (true) {
-            finishReason = withOpenAiCompatibleChatResponse(
-                transportProvider, config, request, base64Mp4 != null, requestGeneration, liveAttempt,
-            ) { responseStream ->
-                var streamFinishReason: String? = null
-                responseStream.bufferedReader().use { reader ->
-                    while (true) {
-                        ensureRemoteRequestGenerationActive(requestGeneration)
-                        val rawLine = reader.readLine() ?: break
-                        ensureRemoteRequestGenerationActive(requestGeneration)
-                        val chunk = parseOpenAiCompatibleStreamingLine(rawLine) ?: continue
-                        if (!chunk.text.isNullOrEmpty() || !chunk.reasoningText.isNullOrEmpty()) {
-                            if (liveAttempt?.reportProgress() == false) throw CancellationException("live answer stopped")
-                        }
-                        chunk.usage?.let { usage ->
-                            usage.decodeRate?.takeIf { it > 0.0 }?.let { progress.backendTokensPerSecond = it }
-                        }
-                        if (!deviceTimeSent && deviceTimeTool != null) {
-                            chunk.toolCalls?.let(deviceTimeTool::collect)
-                        }
-                        responseModel = responseModel ?: chunk.model
-                        val chunkText = chunk.text
-                        if (!chunkText.isNullOrEmpty()) {
-                            if (timeToFirstTokenMs == null) {
-                                timeToFirstTokenMs = progress.elapsedMs(SystemClock.elapsedRealtime())
-                            }
-                            // JSON has decoded the transport escapes. Keep source literals intact
-                            // in both direct-chat and Codex execution modes.
-                            textBuilder.append(chunkText)
-                            val codexSpeechUpdated = codexSpeech?.append(chunkText) == true
-                            val currentText = textBuilder.toString()
-                            val nowMs = System.currentTimeMillis()
-                            val isIntervalElapsed = nowMs - lastUiUpdateAtMs >= streamingUiUpdateIntervalMs
-                            val endsWithPriorityChar =
-                                chunkText.lastOrNull() in priorityFlushChars || currentText.lastOrNull() in priorityFlushChars
-                            if ((isIntervalElapsed || endsWithPriorityChar || codexSpeechUpdated) && latestFlushedText != currentText) {
-                                ensureRemoteRequestGenerationActive(requestGeneration)
-                                publishStreamingText(requestProgress, currentText, codexSpeechText = codexSpeech?.text, liveAttempt = liveAttempt)
-                                assistantUpdateCount += 1
-                                latestFlushedText = currentText
-                                lastUiUpdateAtMs = nowMs
-                            }
-                        }
-                        if (chunk.done) {
-                            finalUsage = chunk.usage
-                            codexReport = chunk.codexReport
-                            if (codexSettings != null) {
-                                codexHtmlManifest = CodexHtmlMessage.encode(config.baseUrl, chunk.codexHtmlArtifacts)
-                            }
-                            streamFinishReason = chunk.finishReason ?: "stop"
-                            break
-                        }
-                    }
+        val collector = OpenAiStreamCollector(
+            elapsedMs = { progress.elapsedMs(SystemClock.elapsedRealtime()) },
+            ensureActive = { ensureRemoteRequestGenerationActive(requestGeneration) },
+            onActivity = {
+                if (liveAttempt?.reportProgress() == false) throw CancellationException("live answer stopped")
+            },
+            onChunk = { chunk ->
+                chunk.usage?.decodeRate?.takeIf { it > 0.0 }?.let { progress.backendTokensPerSecond = it }
+                if (!deviceTimeSent && deviceTimeTool != null) {
+                    chunk.toolCalls?.let(deviceTimeTool::collect)
                 }
-                streamFinishReason ?: throw RemoteResponseException(RemoteResponseException.Reason.INCOMPLETE_STREAM)
-            }
-            if (deviceTimeTool == null || finishReason != "tool_calls") break
+            },
+            onContent = { text ->
+                publishStreamingText(requestProgress, text, codexSpeechText = codexSpeech?.text, liveAttempt = liveAttempt)
+            },
+            flushOnDelta = { codexSpeech?.append(it) == true },
+        )
+
+        var terminal: OpenAiCompatibleStreamChunk
+        while (true) {
+            terminal = withOpenAiCompatibleChatResponse(
+                transportProvider, config, request, base64Mp4 != null, requestGeneration, liveAttempt,
+                readResponse = collector::collect,
+            )
+            if (deviceTimeTool == null || terminal.finishReason != "tool_calls") break
             if (deviceTimeSent) throw IOException("端末時刻スキルが繰り返し呼び出されました。")
             if (!deviceTimeSharing.first()) break
             ensureRemoteRequestGenerationActive(requestGeneration)
-            deviceTimeTool.complete(request, textBuilder.toString())
+            deviceTimeTool.complete(request, collector.receivedText)
             deviceTimeSent = true
             progress.backendTokensPerSecond = null
-            if (textBuilder.isNotBlank()) textBuilder.append("\n\n")
+            collector.beginToolContinuation()
         }
         progress.complete(SystemClock.elapsedRealtime())
-        val finalText = textBuilder.toString().trim()
-        if (finalText.isEmpty()) {
-            throw RemoteResponseException(RemoteResponseException.Reason.EMPTY_RESPONSE)
-        }
-        if (latestFlushedText != finalText) {
-            ensureRemoteRequestGenerationActive(requestGeneration)
-            publishStreamingText(requestProgress, finalText, codexSpeechText = codexSpeech?.text, liveAttempt = liveAttempt)
-            assistantUpdateCount += 1
-        }
+        val result = collector.finish()
+        val finalUsage = terminal.usage
+        val codexReport = terminal.codexReport
         return StreamingResult(
-            text = finalText,
+            text = result.text,
             finalChunk = StreamChunk(
                 text = null,
                 done = true,
-                model = responseModel ?: model,
-                doneReason = finishReason,
+                model = result.model ?: model,
+                doneReason = terminal.finishReason ?: "stop",
                 evalCount = finalUsage?.outputTokens,
                 evalDurationNs = finalUsage?.decodeDurationNs,
                 decodeTokensPerSecond = finalUsage?.decodeTokensPerSecond,
                 promptEvalCount = finalUsage?.inputTokens,
                 promptEvalDurationNs = finalUsage?.promptDurationNs,
             ),
-            timeToFirstTokenMs = timeToFirstTokenMs,
-            assistantUpdateCount = assistantUpdateCount,
+            timeToFirstTokenMs = result.timeToFirstTokenMs,
+            assistantUpdateCount = result.assistantUpdateCount,
             codexReport = codexReport,
             codexSpeechText = codexSpeech?.finish(codexReport),
-            codexHtmlManifest = codexHtmlManifest,
+            codexHtmlManifest = codexSettings?.let { CodexHtmlMessage.encode(config.baseUrl, terminal.codexHtmlArtifacts) },
         )
     }
 
