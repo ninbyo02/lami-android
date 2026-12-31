@@ -14,14 +14,16 @@ import android.os.Process
 import android.os.SystemClock
 import io.github.ninbyo02.lami.BuildConfig
 import java.io.File
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.Executors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -87,7 +89,7 @@ internal object SpeechQualityJobs {
             scheduleManual(context, diagnostic, importUserReadings)
     }
 
-    private fun store(context: Context, diagnostic: String?): SpeechQualityStore {
+    internal fun store(context: Context, diagnostic: String?): SpeechQualityStore {
         if (diagnostic == null) return SpeechQualityStore.production(context)
         check(BuildConfig.DEBUG)
         val directory = context.filesDir.resolve(diagnostic).canonicalFile
@@ -180,17 +182,20 @@ internal object SpeechQualityJobs {
 
 /** The audit owns its native sessions in a separate, network-denied process. */
 class SpeechQualityJobService : JobService() {
+    private class Audit(val key: String) {
+        @Volatile var stopped = false
+        @Volatile var store: SpeechQualityStore? = null
+        lateinit var job: Job
+    }
+
     private val worker = Executors.newSingleThreadExecutor { task ->
         Thread({ Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND); task.run() }, "SpeechQualityAudit")
             .apply { isDaemon = true }
     }.asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + worker)
-    private val running = AtomicBoolean()
-    private var job: Job? = null
     private var retentionJob: Job? = null
-    @Volatile private var activeStop: AtomicBoolean? = null
-    @Volatile private var activeJobKey = ""
-    @Volatile private var activeStore: SpeechQualityStore? = null
+    // JobService callbacks and ownership changes run on the main thread.
+    private var activeAudit: Audit? = null
 
     override fun onStartJob(parameters: JobParameters): Boolean {
         if (parameters.jobNamespace == SpeechQualityJobs.RETENTION_NAMESPACE && parameters.jobId == SpeechQualityJobs.RETENTION) {
@@ -206,83 +211,67 @@ class SpeechQualityJobService : JobService() {
             }
             return true
         }
-        if (!running.compareAndSet(false, true)) return false
-        val stopped = AtomicBoolean()
-        activeStop = stopped
-        activeJobKey = jobKey(parameters)
-        job = scope.launch {
-            val manual = parameters.extras.getBoolean("manual")
-            val diagnostic = parameters.extras.getString("diagnostic")
-            var again = false
+        return startAudit(parameters)
+    }
+
+    internal fun startAudit(
+        parameters: JobParameters,
+        runPass: suspend (SpeechQualityStore, JobParameters, () -> Boolean) -> Boolean = ::runAuditPass,
+        continueManual: (String?, Boolean) -> Unit = { diagnostic, importUserReadings ->
+            SpeechQualityJobs.continueManual(this, diagnostic, importUserReadings)
+        },
+    ): Boolean {
+        if (activeAudit != null) return false
+        val manual = parameters.extras.getBoolean("manual")
+        val diagnostic = parameters.extras.getString("diagnostic")
+        val audit = Audit(jobKey(parameters))
+        activeAudit = audit
+        audit.job = scope.launch {
+            var failed = false
             var madeProgress = false
             try {
-                val store = if (diagnostic != null) {
-                    check(BuildConfig.DEBUG)
-                    val directory = filesDir.resolve(diagnostic).canonicalFile
-                    check(directory.path.startsWith(filesDir.canonicalPath + "/diagnostics/speech-quality-test-"))
-                    SpeechQualityStore(directory)
-                } else SpeechQualityStore.production(this@SpeechQualityJobService)
-                activeStore = store
-                if (manual && parameters.extras.getBoolean("importUserReadings") && !store.read().userAuditRequested && !store.hasPendingTransfers()) return@launch
-                fun allowed(): Boolean {
-                    if (!running.get()) return false
-                    if (diagnostic != null) return true
-                    if (SpeechQualityJobs.liveWork(this@SpeechQualityJobService, manual)) return false
-                    val power = getSystemService(PowerManager::class.java)
-                    if (power.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE || power.isPowerSaveMode) return false
-                    val memory = ActivityManager.MemoryInfo()
-                    getSystemService(ActivityManager::class.java).getMemoryInfo(memory)
-                    return !memory.lowMemory && memory.availMem >= 900L * 1024 * 1024
-                }
-                if (!allowed()) return@launch
-                val fingerprint = SpeechQualityFingerprint.load(this@SpeechQualityJobService, store.directory) ?: return@launch
-                store.adoptFingerprint(fingerprint)
-                store.update { state ->
-                    if (!state.enabled) return@update
-                    state.runningUntil = System.currentTimeMillis() + 180_000
-                    state.lastRun = System.currentTimeMillis(); state.lastError = ""
-                }
-                SpeechQualityRuntime.updated(this@SpeechQualityJobService)
-                val before = SpeechQualityJobs.progressBaseline(store.read())
-                if (store.read().enabled && (diagnostic != null || store.read().supportedVoice)) {
-                    val started = SystemClock.elapsedRealtime()
-                    val day = java.time.LocalDate.now().toEpochDay()
-                    val initial = store.read()
-                    val previousTrials = if (initial.dailyDay == day) initial.dailyCount else 0
-                    if (!manual && diagnostic == null) {
-                        val check = SpeechQualityJobs.beginPlaybackCheck(store)
-                        if (check != null) try {
-                            SpeechQualityAuditor(this@SpeechQualityJobService, store, ::allowed)
-                                .run(maxTasks = check.count, millis = 25_000, seed = false,
-                                    dailyLimit = SpeechQualityPolicy.DAILY_TRIALS, importUserReadings = false, includeEvidence = false)
-                        } finally { SpeechQualityJobs.finishPlaybackCheck(store, check) }
-                    }
-                    val used = if (!manual && diagnostic == null) (store.read().dailyCount - previousTrials).coerceAtLeast(0) else 0
-                    val remaining = (if (diagnostic != null) 16 else 12) - used
-                    val millis = (if (diagnostic != null) 120_000L else 60_000L) - (SystemClock.elapsedRealtime() - started)
-                    if (remaining > 0 && millis > 0) SpeechQualityAuditor(this@SpeechQualityJobService, store, ::allowed)
-                        .run(maxTasks = remaining, millis = millis, seed = diagnostic == null,
-                            dailyLimit = if (manual) Int.MAX_VALUE else SpeechQualityPolicy.DAILY_TRIALS,
-                            importUserReadings = diagnostic == null || parameters.extras.getBoolean("importUserReadings"))
-                }
-                madeProgress = SpeechQualityJobs.progressBaseline(store.read()).any { (id, count) -> count > (before[id] ?: 0) }
+                val store = SpeechQualityJobs.store(this@SpeechQualityJobService, diagnostic)
+                audit.store = store
+                madeProgress = runPass(store, parameters) { !audit.stopped && isActive }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (failure: Exception) {
+                failed = true
                 android.util.Log.w("LamiSpeechQuality", "job_deferred", failure)
-                activeStore?.updateIfReadable { it.lastError = "検査を中断しました。次の待機時に再開します。" }
-                again = !manual
             } finally {
-                again = again || activeStore?.shouldResumeUserAudit() == true || manual && activeStore?.hasPendingTransfers() == true
-                activeStore?.updateIfReadable { it.runningUntil = 0 }
-                activeStore = null; running.set(false)
-                SpeechQualityRuntime.updated(this@SpeechQualityJobService)
-                withContext(Dispatchers.Main.immediate) {
-                    if (!stopped.get()) {
-                        // Successful bounded work is a new continuation, not a failed job retry.
-                        // Time-constrained retries can be batched for minutes even with expedited quota.
-                        val continueNow = manual && again && madeProgress
+                var again = failed && !manual
+                var continueNow = false
+                try {
+                    // onStopJob owns the persisted pause for a stopped audit.
+                    if (!audit.stopped) {
+                        val store = audit.store
+                        again = again || store?.shouldResumeUserAudit() == true ||
+                            manual && store?.hasPendingTransfers() == true
+                        store?.update { state ->
+                            state.runningUntil = 0
+                            if (failed) state.lastError = "検査を中断しました。次の待機時に再開します。"
+                        }
+                        continueNow = manual && again && madeProgress
+                    }
+                } catch (failure: Exception) {
+                    again = true
+                    android.util.Log.w("LamiSpeechQuality", "job_cleanup_deferred", failure)
+                } finally {
+                    withContext(NonCancellable + Dispatchers.Main.immediate) {
+                        if (activeAudit !== audit) return@withContext
+                        activeAudit = null
+                        try {
+                            SpeechQualityRuntime.updated(this@SpeechQualityJobService)
+                        } catch (failure: Exception) {
+                            android.util.Log.w("LamiSpeechQuality", "job_notification_deferred", failure)
+                        }
+                        // Schedule bounded work only after finishing the current run of the same job ID.
                         jobFinished(parameters, again && !continueNow)
-                        if (continueNow) SpeechQualityJobs.continueManual(this@SpeechQualityJobService, diagnostic,
-                            diagnostic == null || parameters.extras.getBoolean("importUserReadings"))
+                        if (continueNow) try {
+                            continueManual(diagnostic, diagnostic == null || parameters.extras.getBoolean("importUserReadings"))
+                        } catch (failure: Exception) {
+                            android.util.Log.w("LamiSpeechQuality", "job_continuation_deferred", failure)
+                        }
                     }
                 }
             }
@@ -290,26 +279,89 @@ class SpeechQualityJobService : JobService() {
         return true
     }
 
+    private suspend fun runAuditPass(
+        store: SpeechQualityStore,
+        parameters: JobParameters,
+        isRunning: () -> Boolean,
+    ): Boolean {
+        val manual = parameters.extras.getBoolean("manual")
+        val diagnostic = parameters.extras.getString("diagnostic")
+        if (!isRunning()) return false
+        if (manual && parameters.extras.getBoolean("importUserReadings") && !store.read().userAuditRequested && !store.hasPendingTransfers()) return false
+        fun allowed(): Boolean {
+            if (!isRunning()) return false
+            if (diagnostic != null) return true
+            if (SpeechQualityJobs.liveWork(this, manual)) return false
+            val power = getSystemService(PowerManager::class.java)
+            if (power.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE || power.isPowerSaveMode) return false
+            val memory = ActivityManager.MemoryInfo()
+            getSystemService(ActivityManager::class.java).getMemoryInfo(memory)
+            return !memory.lowMemory && memory.availMem >= 900L * 1024 * 1024
+        }
+        if (!allowed()) return false
+        val fingerprint = SpeechQualityFingerprint.load(this, store.directory) ?: return false
+        store.adoptFingerprint(fingerprint)
+        store.update { state ->
+            if (!state.enabled || !isRunning()) return@update
+            state.runningUntil = System.currentTimeMillis() + 180_000
+            state.lastRun = System.currentTimeMillis(); state.lastError = ""
+        }
+        SpeechQualityRuntime.updated(this)
+        val before = SpeechQualityJobs.progressBaseline(store.read())
+        if (store.read().enabled && (diagnostic != null || store.read().supportedVoice)) {
+            val started = SystemClock.elapsedRealtime()
+            val day = java.time.LocalDate.now().toEpochDay()
+            val initial = store.read()
+            val previousTrials = if (initial.dailyDay == day) initial.dailyCount else 0
+            if (!manual && diagnostic == null) {
+                val check = SpeechQualityJobs.beginPlaybackCheck(store)
+                if (check != null) try {
+                    SpeechQualityAuditor(this, store, ::allowed)
+                        .run(maxTasks = check.count, millis = 25_000, seed = false,
+                            dailyLimit = SpeechQualityPolicy.DAILY_TRIALS, importUserReadings = false, includeEvidence = false)
+                } finally { SpeechQualityJobs.finishPlaybackCheck(store, check) }
+            }
+            val used = if (!manual && diagnostic == null) (store.read().dailyCount - previousTrials).coerceAtLeast(0) else 0
+            val remaining = (if (diagnostic != null) 16 else 12) - used
+            val millis = (if (diagnostic != null) 120_000L else 60_000L) - (SystemClock.elapsedRealtime() - started)
+            if (remaining > 0 && millis > 0) SpeechQualityAuditor(this, store, ::allowed)
+                .run(maxTasks = remaining, millis = millis, seed = diagnostic == null,
+                    dailyLimit = if (manual) Int.MAX_VALUE else SpeechQualityPolicy.DAILY_TRIALS,
+                    importUserReadings = diagnostic == null || parameters.extras.getBoolean("importUserReadings"))
+        }
+        return SpeechQualityJobs.progressBaseline(store.read()).any { (id, count) -> count > (before[id] ?: 0) }
+    }
+
     override fun onStopJob(parameters: JobParameters): Boolean {
         if (parameters.jobNamespace == SpeechQualityJobs.RETENTION_NAMESPACE && parameters.jobId == SpeechQualityJobs.RETENTION) {
             retentionJob?.cancel()
             return true
         }
-        if (jobKey(parameters) != activeJobKey) return false
-        val store = activeStore
-        val resume = !parameters.extras.getBoolean("manual") || store?.shouldResumeUserAudit() == true || store?.hasPendingTransfers() == true
-        activeStop?.set(true)
-        val hadNativeWork = running.getAndSet(false)
-        job?.cancel()
-        // The process will be killed below: no stale native owner remains to justify its lease.
-        store?.updateIfReadable(SpeechQualityJobs::pauseState)
-        // Native decode/generation is synchronous. Terminate only our audit process,
-        // so a live request never waits for its locks or its remaining native call.
-        if (hadNativeWork && Application.getProcessName().endsWith(":speech_quality")) Process.killProcess(Process.myPid())
-        return resume
+        val audit = activeAudit?.takeIf { it.key == jobKey(parameters) } ?: return false
+        audit.stopped = true
+        activeAudit = null
+        audit.job.cancel()
+        val store = audit.store
+        return try {
+            val resume = !parameters.extras.getBoolean("manual") ||
+                store?.shouldResumeUserAudit() == true || store?.hasPendingTransfers() == true
+            store?.update(SpeechQualityJobs::pauseState)
+            resume
+        } catch (failure: Exception) {
+            android.util.Log.w("LamiSpeechQuality", "job_pause_deferred", failure)
+            true
+        } finally {
+            // Native decode/generation is synchronous. Terminate only our audit process.
+            if (Application.getProcessName()?.endsWith(":speech_quality") == true) Process.killProcess(Process.myPid())
+        }
     }
 
-    override fun onDestroy() { scope.cancel(); worker.close(); super.onDestroy() }
+    override fun onDestroy() {
+        activeAudit = null
+        scope.cancel()
+        worker.close()
+        super.onDestroy()
+    }
 
     private fun jobKey(parameters: JobParameters) = "${parameters.jobId}:${parameters.extras.getString("runToken").orEmpty()}"
 }
