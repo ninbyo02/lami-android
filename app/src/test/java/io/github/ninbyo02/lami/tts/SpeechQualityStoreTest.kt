@@ -1,7 +1,10 @@
 package io.github.ninbyo02.lami.tts
 
+import com.google.gson.Gson
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -264,6 +267,96 @@ class SpeechQualityStoreTest {
         store.finish(claimed, "verified", "再合成の一致")
         assertEquals(0, store.read().originalChecked)
         assertEquals(1, store.read().replayChecked)
+    }
+
+    @Test fun failedStateWritesKeepAudioDuringClearFinishAndExpiry() {
+        val store = store()
+        val now = System.currentTimeMillis()
+        val item = task(created = now)
+        assertTrue(store.enqueue(item, FloatArray(2_500) { .1f }))
+        val claim = checkNotNull(store.claim("worker", now))
+        val audio = store.audioDirectory.resolve(checkNotNull(item.pcm))
+        val recording = audio.readBytes()
+        val stateFile = store.directory.resolve("state.json")
+        val committedState = stateFile.readBytes()
+        val blocked = store.directory.resolve("state.json.new")
+        check(blocked.mkdir())
+
+        val deadline = now + SpeechQualityPolicy.RETENTION_MS
+        assertThrows(IOException::class.java) { store.clearAudio() }
+        assertThrows(IOException::class.java) { store.finish(claim, "verified", "検査済み") }
+        assertThrows(IOException::class.java) { store.readWithRetention(deadline) }
+        assertArrayEquals(committedState, stateFile.readBytes())
+        assertArrayEquals(recording, audio.readBytes())
+
+        check(blocked.delete())
+        val reopened = SpeechQualityStore(store.directory)
+        assertEquals(item.pcm, reopened.readRequired().tasks.single().pcm)
+        assertNull(reopened.readWithRetention(deadline).tasks.single().pcm)
+        assertFalse(audio.exists())
+    }
+
+    @Test fun reopeningRecoversCleanupOnlyAfterTheStateRename() {
+        val store = store()
+        val removed = task()
+        val retained = task(1)
+        assertTrue(store.enqueue(removed, FloatArray(2_500)))
+        assertTrue(store.enqueue(retained, FloatArray(2_500)))
+        val removedFile = store.audioDirectory.resolve(checkNotNull(removed.pcm))
+        val retainedFile = store.audioDirectory.resolve(checkNotNull(retained.pcm))
+        val next = store.readRequired()
+        next.tasks[0] = next.tasks[0].copy(pcm = null, audioUnavailable = "deleted")
+        val pending = store.directory.resolve("state.json.new")
+        pending.writeText(Gson().toJson(next))
+
+        val beforeCommit = SpeechQualityStore(store.directory).readRequired()
+        assertEquals(removed.pcm, beforeCommit.tasks.first().pcm)
+        assertTrue(removedFile.isFile)
+
+        Files.move(pending.toPath(), store.directory.resolve("state.json").toPath(), ATOMIC_MOVE)
+        val afterCommit = SpeechQualityStore(store.directory).readRequired()
+        assertEquals(removed.source, afterCommit.tasks.first().source)
+        assertNull(afterCommit.tasks.first().pcm)
+        assertFalse(removedFile.exists())
+        assertTrue(retainedFile.isFile)
+    }
+
+    @Test fun failedAudioRemovalIsRetriedOnReopen() {
+        val store = store()
+        val item = task()
+        assertTrue(store.enqueue(item, FloatArray(2_500)))
+        val audio = store.audioDirectory.resolve(checkNotNull(item.pcm))
+        val recording = audio.readBytes()
+        check(audio.delete() && audio.mkdir())
+        val blocked = audio.resolve("recording")
+        blocked.writeBytes(recording)
+
+        store.clearAudio()
+        assertArrayEquals(recording, blocked.readBytes())
+        assertNull(SpeechQualityStore(store.directory).readRequired().tasks.single().pcm)
+
+        check(blocked.delete() && audio.delete())
+        audio.writeBytes(recording)
+        assertNull(SpeechQualityStore(store.directory).readWithRetention().tasks.single().pcm)
+        assertFalse(audio.exists())
+    }
+
+    @Test fun uncommittedEvidenceRepairDoesNotRemoveReferencedAudio() {
+        val store = store()
+        val item = task().copy(captureId = "reply", sampleKind = "live_playback")
+        assertTrue(store.enqueue(item, FloatArray(2_500)))
+        store.finish(checkNotNull(store.claim("worker")), "uncertain", "")
+        val audio = store.audioDirectory.resolve(checkNotNull(item.pcm))
+        assertTrue(audio.isFile)
+        val stateFile = store.directory.resolve("state.json")
+        val invalidEvidence = stateFile.readText().replace("\"reason\":\"manual_uncertain\"", "\"reason\":\"unknown\"")
+        stateFile.writeText(invalidEvidence)
+
+        val reopened = SpeechQualityStore(store.directory)
+        assertTrue(reopened.readRequired().evidence.isEmpty())
+        assertTrue(audio.isFile)
+        reopened.clearAudio()
+        assertFalse(audio.exists())
     }
 
     @Test fun retryGoesToTheBackAndModelChangesDoNotEraseUninspectedRecordings() {
