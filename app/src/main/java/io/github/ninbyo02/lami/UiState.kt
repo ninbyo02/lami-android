@@ -25,6 +25,7 @@ sealed interface UiState {
         val codexHtmlManifest: String? = null,
         val originalResponse: String? = null,
         val localWeatherMemory: String? = null,
+        val preserveMarkdown: Boolean = false,
     ) : UiState
 
     data class Error(val errorMessage: String) : UiState
