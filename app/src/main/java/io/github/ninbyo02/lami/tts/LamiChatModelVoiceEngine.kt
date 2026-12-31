@@ -32,7 +32,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
@@ -518,8 +517,11 @@ internal class LamiChatModelVoiceEngine(
                                 ),
                                 final = true,
                             )
-                            val phrases = if (sentenceEnds == null) model.splitText(modelText)
-                                else LamiSupertonicJapaneseText.split(text) { sentenceEnds += it }
+                            val phrases = when {
+                                sentenceEnds != null -> LamiSupertonicJapaneseText.split(text) { sentenceEnds += it }
+                                bufferCompleteReply -> model.splitText(modelText).flatMap { QwenRealtimePhrasePolicy.split(it) }
+                                else -> model.splitText(modelText)
+                            }
                             SpeechQualityCapture.current()?.rememberSource(text, phrases)
                             val remaining = phrases.mapIndexedNotNull { index, phrase ->
                                 val endsSentence = sentenceEnds?.contains(index) == true
@@ -681,7 +683,12 @@ internal class LamiChatModelVoiceEngine(
         produce: suspend (suspend (LocalSpeechPlayback.Part) -> Unit) -> Unit,
     ) {
         if (bufferCompleteReply) {
-            playBufferedChatReply(session, progress, audioStarted, onAudioPresented, produce)
+            playBufferedChatReply(
+                session, progress, audioStarted, onAudioPresented,
+                trimPauses = modelId != QWEN_LAMI_VOICE_MODEL_ID,
+                playPcm = playPcm,
+                produce = produce,
+            )
             return
         }
         if (trackStreamingPresentation) {
@@ -689,52 +696,6 @@ internal class LamiChatModelVoiceEngine(
                 streamSpeechAsRendered(session, progress, audioStarted, renderAhead, produce)
             }
         } else streamSpeechAsRendered(session, progress, audioStarted, renderAhead, produce)
-    }
-
-    /** The model can run slower than playback. Admit audio only when the supply is complete. */
-    private suspend fun playBufferedChatReply(
-        session: LamiResidentPcmSession,
-        progress: LocalSpeechPlayback,
-        audioStarted: CompletableDeferred<Long>,
-        onAudioPresented: () -> Unit,
-        produce: suspend (suspend (LocalSpeechPlayback.Part) -> Unit) -> Unit,
-    ) = coroutineScope {
-        val prepared = withContext(Dispatchers.Default) {
-            val parts = mutableListOf<Pair<LocalSpeechPlayback.Part, List<FloatArray>>>()
-            renderLocalSpeech(session, readAhead = true, produce) { part, samples ->
-                parts += part to samples
-            }
-            val blocks = parts.flatMap { it.second }
-            check(blocks.isNotEmpty()) { "Voice model returned no audio" }
-            val cuts = mutableListOf<IntRange>()
-            val pcm = if (modelId == QWEN_LAMI_VOICE_MODEL_ID) ChatReplyPcm.recorded(blocks)
-                else ChatReplyPcm.prepare(blocks, onCut = { cuts += it })
-            var sourceFrame = 0
-            var frame = 0
-            for ((part, samples) in parts) {
-                sourceFrame += samples.sumOf(FloatArray::size)
-                val end = sourceFrame - cuts.sumOf { (minOf(sourceFrame, it.last + 1) - it.first).coerceAtLeast(0) }
-                progress.rendered(part, listOf(pcm.copyFrames(frame, end)))
-                frame = end
-            }
-            pcm
-        }
-        val chunks = Channel<FloatArray>(capacity = LIVE_PCM_BUFFER_BLOCKS)
-        val feeder = launch(Dispatchers.Default) {
-            try {
-                for (samples in prepared.blocks()) chunks.send(samples)
-            } finally {
-                chunks.close()
-            }
-        }
-        try {
-            val presentation = ChatReplyAudioPresentation(prepared.presentationFrame(), onAudioPresented)
-            withContext(Dispatchers.IO + presentation) { playPcm(chunks, audioStarted) }
-            if (audioStarted.isCompleted && !audioStarted.isCancelled) progress.drained()
-        } finally {
-            feeder.cancel()
-            chunks.cancel()
-        }
     }
 
     private suspend fun streamSpeechAsRendered(
@@ -794,34 +755,6 @@ internal class LamiChatModelVoiceEngine(
         } finally {
             chunks.cancel()
             synthesis.cancel()
-        }
-    }
-
-    /** Withhold partial synthesis so a failed phrase can be spoken from its first word. */
-    private suspend fun renderLocalSpeech(
-        session: LamiResidentPcmSession,
-        readAhead: Boolean,
-        produce: suspend (suspend (LocalSpeechPlayback.Part) -> Unit) -> Unit,
-        deliver: suspend (LocalSpeechPlayback.Part, List<FloatArray>) -> Unit,
-    ) {
-        val blocks = mutableListOf<FloatArray>()
-        val receive: suspend (FloatArray) -> Unit = { samples ->
-            currentCoroutineContext().ensureActive()
-            if (samples.isNotEmpty()) {
-                require(samples.all { it.isFinite() && it in -1f..1f })
-                blocks += samples.copyOf()
-            }
-        }
-        suspend fun render(part: LocalSpeechPlayback.Part, synthesize: suspend (String) -> Unit) {
-            synthesize(part.text)
-            check(blocks.isNotEmpty() || part.text.none(Char::isLetterOrDigit)) { "Voice model returned no phrase audio" }
-            deliver(part, blocks.toList())
-            blocks.clear()
-        }
-        if (readAhead) {
-            session.streamReply(flow { produce { part -> render(part) { emit(it) } } }, receive)
-        } else {
-            produce { part -> render(part) { session.stream(it, receive) } }
         }
     }
 

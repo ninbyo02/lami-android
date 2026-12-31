@@ -32,6 +32,29 @@ internal class ChatReplyAudioPresentation(
     companion object Key : CoroutineContext.Key<ChatReplyAudioPresentation>
 }
 
+/** A retained range of PCM. The backing samples stay read-only during playback and recovery. */
+internal class PcmSlice(
+    private val samples: FloatArray,
+    private val start: Int = 0,
+    private val end: Int = samples.size,
+) {
+    init {
+        require(start in 0..end && end <= samples.size)
+    }
+
+    val size: Int get() = end - start
+
+    fun firstVoiceOffset(): Int {
+        for (index in start until end) {
+            if (abs(samples[index]) > 0.00001f) return index - start
+        }
+        return -1
+    }
+
+    fun remainingSamples(offset: Int): FloatArray =
+        if (offset == 0 && start == 0 && end == samples.size) samples else samples.copyOfRange(start + offset, end)
+}
+
 /** Prepared PCM for one reply, with the original speech samples and shorter quiet pauses. */
 internal class ChatReplyPcm private constructor(private val samples: FloatArray, val size: Int) {
     internal val retainedFrames: Int get() = samples.size
@@ -69,6 +92,8 @@ internal class ChatReplyPcm private constructor(private val samples: FloatArray,
     }
 
     fun copyFrames(start: Int, end: Int): FloatArray = samples.copyOfRange(start, end)
+
+    fun slice(start: Int, end: Int): PcmSlice = PcmSlice(samples, start, end)
 
     companion object {
         /** Copies completed streaming output without applying a second pacing pass. */
