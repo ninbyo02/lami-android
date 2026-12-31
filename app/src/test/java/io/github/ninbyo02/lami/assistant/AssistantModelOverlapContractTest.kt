@@ -18,7 +18,8 @@ class AssistantModelOverlapContractTest {
         assertTrue(main.contains("StartupBackendSplash("))
         assertTrue(main.contains("onFinished = { showStartupSplash = false }"))
         val capture = File("src/main/java/io/github/ninbyo02/lami/assistant/AssistantCaptureEffect.kt").readText()
-        assertTrue(capture.contains("requests.captureDestinationId == destinationId"))
+        assertTrue(capture.contains("val destinationId = (lifecycleOwner as? NavBackStackEntry)?.id ?: return"))
+        assertTrue(capture.contains("requests.isCaptureDestination(destinationId)"))
         assertTrue(capture.indexOf("if (!resumed) return@LaunchedEffect") < capture.indexOf("val owned = IntegratedAssistantRequests.claim"))
         assertTrue(capture.indexOf("latestPrepareCapture()") in 0 until capture.indexOf("?: captureOnce("))
     }
@@ -28,7 +29,7 @@ class AssistantModelOverlapContractTest {
         assertTrue(main.contains("heldEngineLifecycleBridge.onTrimMemory"))
         val capture = File("src/main/java/io/github/ninbyo02/lami/assistant/AssistantCaptureEffect.kt").readText()
         assertTrue(capture.contains("onDispose"))
-        assertTrue(capture.contains("IntegratedAssistantRequests::cancelIfInFlight"))
+        assertTrue(capture.contains("requestId?.let { IntegratedAssistantRequests.cancelForDestination(it, destinationId) }"))
         assertTrue(capture.contains("route.close()"))
     }
     @Test fun readyModelCannotStartCaptureBeforeSplashCleanupAndCueComplete() = runTest {

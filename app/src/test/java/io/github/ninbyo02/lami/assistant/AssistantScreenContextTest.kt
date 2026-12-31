@@ -48,10 +48,12 @@ class AssistantScreenContextTest {
         val queue = IntegratedAssistantRequestQueue()
         val screen = AssistantScreenContext(null, 0L)
         val original = queue.request(autoSubmit = true, screen = screen)
-        assertEquals(screen, queue.claim(original.id)?.screen)
+        assertTrue(queue.markDestinationReady(original.id, "chat"))
+        assertEquals(screen, queue.claim(original.id, "chat")?.screen)
         val fresh = queue.request(autoSubmit = true)
         assertFalse(queue.finish(original.id))
-        assertNull(queue.claim(fresh.id)?.screen)
+        assertTrue(queue.markDestinationReady(fresh.id, "chat"))
+        assertNull(checkNotNull(queue.claim(fresh.id, "chat")).screen)
     }
 
     @Test fun textOnlyContextSurvivesTheHandoffAndExpiresLikeAnImage() {
