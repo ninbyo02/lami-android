@@ -48,7 +48,7 @@ class CalendarEventOpenInstrumentedTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     @get:Rule val permission: GrantPermissionRule = GrantPermissionRule.grant(Manifest.permission.READ_CALENDAR)
 
-    @Test fun theFirstReceiptButtonOpensTheExistingEventAndRequestsSyncWithoutCalendarWrites() {
+    @Test fun theFirstReceiptButtonOpensTheExistingEventWithoutCalendarWrites() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val args = InstrumentationRegistry.getArguments()
         assumeTrue(args.getString("calendarOpenReadOnly") == "true")
@@ -70,10 +70,11 @@ class CalendarEventOpenInstrumentedTest {
             check(it.moveToFirst() && it.getString(2) == "com.google")
             GoogleCalendar(calendarId, it.getString(0).orEmpty(), it.getString(1).orEmpty())
         }
+        val accountVisible = AccountManager.get(context).getAccountsByType("com.google").any { it.name == calendar.account }
         val syncRequested = refreshGoogleCalendar(context, uri, calendar)
-        assertTrue("The existing account's immediate sync request must be accepted", syncRequested)
+        assertEquals("Immediate sync requires a visible calendar account", accountVisible, syncRequested)
         instrumentation.sendStatus(0, Bundle().apply {
-            putBoolean("calendar_account_visible", AccountManager.get(context).getAccountsByType("com.google").any { it.name == calendar.account })
+            putBoolean("calendar_account_visible", accountVisible)
         })
         val receipt = CalendarSaveReceipt(uri, calendar, event, true, syncRequested)
         val zone = ZoneId.of(event.timeZone)

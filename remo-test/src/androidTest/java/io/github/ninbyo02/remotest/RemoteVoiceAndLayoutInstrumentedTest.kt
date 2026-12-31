@@ -1,17 +1,20 @@
 package io.github.ninbyo02.remotest
 
+import android.Manifest
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.Looper
 import android.os.SystemClock
-import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.view.View
 import android.view.ViewGroup
 import android.view.inspector.WindowInspector
 import android.widget.Button
+import android.widget.EditText
 import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.Spinner
@@ -24,13 +27,16 @@ import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import io.github.ninbyo02.lami.infrared.InfraredRemoteStore
 import io.github.ninbyo02.lami.infrared.InfraredRemotesActivity
+import io.github.ninbyo02.lami.infrared.InfraredTransmitRouter
+import io.github.ninbyo02.lami.infrared.InfraredTransmitSettings
 import io.github.ninbyo02.lami.infrared.IrPlaybackMode
 import io.github.ninbyo02.lami.infrared.IrRemoteAction
 import io.github.ninbyo02.lami.infrared.IrRemoteDevice
 import io.github.ninbyo02.lami.infrared.IrSignalSource
 import io.github.ninbyo02.lami.infrared.PanasonicLightingOperation
-import io.github.ninbyo02.lami.infrared.PhoneInfraredSender
+import io.github.ninbyo02.lami.infrared.PhoneIrCapabilities
 import io.github.ninbyo02.lami.infrared.RemoteModel
+import io.github.ninbyo02.lami.infrared.RemoteSpeechResult
 import io.github.ninbyo02.lami.infrared.SONY_TV_OPERATIONS
 import io.github.ninbyo02.lami.infrared.SonyTvOperation
 import io.github.ninbyo02.lami.infrared.panasonicLightingSignal
@@ -169,15 +175,83 @@ class RemoteVoiceAndLayoutInstrumentedTest {
                 generic.closed.get() && onMain { voiceButtons(activity).single().text.toString() != "取り消す" }
             }
 
-            // Existing non-TV commands retain their own recognizer path, with no TV launch.
-            selectDevice(activity, fixture.lighting)
-            onMain { voiceButtons(activity).single().performClick() }
-            instrumentation.waitForIdleSync()
-            assertEquals(1, launches.size)
-            assertEquals(RecognizerIntent.ACTION_RECOGNIZE_SPEECH, launches.last().action)
             assertTrue(fixture.sent.isEmpty())
             fixture.assertDataPreserved()
         } finally { instrumentation.removeMonitor(monitor) }
+    }
+
+    @Test
+    fun applianceCommandOffersTypedInputWhenOnDeviceSpeechIsUnavailable() = withFixture { fixture ->
+        val activity = fixture.open()
+        selectDevice(activity, fixture.lighting)
+        withoutExternalActivity {
+            onMain {
+                // Exercise the real availability check where the emulator has no on-device service.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    SpeechRecognizer.isOnDeviceRecognitionAvailable(activity)) {
+                    setCommandSpeech(activity, "commandSpeechAvailable", { false })
+                }
+                voiceButtons(activity).single().performClick()
+            }
+            assertTypedVoiceFallback(activity, "端末内の日本語音声認識を利用できません。")
+            assertTrue(fixture.sent.isEmpty())
+            onMain {
+                popupViews(activity).filterIsInstance<EditText>().single().setText("全灯にして")
+                popupButton(activity, "操作する").performClick()
+            }
+            waitUntil("文字で指定した照明操作が送信されませんでした。") { fixture.sent.size == 1 }
+            assertEquals(panasonicLightingSignal(PanasonicLightingOperation.FULL_ON, 1, 38), fixture.sent.single())
+            fixture.assertDataPreserved()
+        }
+    }
+
+    @Test
+    fun applianceCommandClosesOnDeviceCaptureAndDiscardsDuplicateOrCancelledResults() = withFixture { fixture ->
+        instrumentation.uiAutomation.grantRuntimePermission(
+            instrumentation.targetContext.packageName, Manifest.permission.RECORD_AUDIO,
+        )
+        val activity = fixture.open()
+        selectDevice(activity, fixture.lighting)
+        var result: ((RemoteSpeechResult) -> Unit)? = null
+        var closed = 0
+        val listen: ((String) -> Unit, (RemoteSpeechResult) -> Unit) -> AutoCloseable = { _, onResult ->
+            result = onResult
+            AutoCloseable { closed++ }
+        }
+        withoutExternalActivity {
+            onMain {
+                setCommandSpeech(activity, "commandSpeechAvailable", { true })
+                setCommandSpeech(activity, "commandSpeechListen", listen)
+                voiceButtons(activity).single().performClick()
+                assertEquals("取り消す", voiceButtons(activity).single().text.toString())
+                voiceButtons(activity).single().performClick()
+                checkNotNull(result)(RemoteSpeechResult.Transcript("全灯にして"))
+            }
+            instrumentation.waitForIdleSync()
+            assertEquals(1, closed)
+            assertTrue(fixture.sent.isEmpty())
+
+            onMain {
+                voiceButtons(activity).single().performClick()
+                val callback = checkNotNull(result)
+                callback(RemoteSpeechResult.Transcript("全灯にして"))
+                callback(RemoteSpeechResult.Transcript("全灯にして"))
+            }
+            waitUntil("音声で指定した照明操作が送信されませんでした。") { fixture.sent.size == 1 }
+            waitUntil("音声操作が完了しませんでした。") { onMain { voiceButtons(activity).single().isEnabled } }
+            assertEquals(2, closed)
+            assertEquals(panasonicLightingSignal(PanasonicLightingOperation.FULL_ON, 1, 38), fixture.sent.single())
+
+            onMain {
+                voiceButtons(activity).single().performClick()
+                checkNotNull(result)(RemoteSpeechResult.Failed("声を聞き取れませんでした。"))
+            }
+            assertTypedVoiceFallback(activity, "声を聞き取れませんでした。")
+            assertEquals(3, closed)
+            assertEquals(1, fixture.sent.size)
+            onMain { popupButton(activity, "閉じる").performClick() }
+            fixture.assertDataPreserved()
+        }
     }
 
     @Test
@@ -289,6 +363,33 @@ class RemoteVoiceAndLayoutInstrumentedTest {
         fixture.assertDataPreserved()
     }
 
+    private fun setCommandSpeech(activity: Activity, field: String, value: Any) {
+        InfraredRemotesActivity::class.java.getDeclaredField(field).apply { isAccessible = true }.set(activity, value)
+    }
+
+    private fun assertTypedVoiceFallback(activity: Activity, message: String) {
+        waitUntil("文字入力が表示されませんでした。") {
+            onMain { popupViews(activity).filterIsInstance<TextView>().any { it.isShown && it.text.toString() == message } }
+        }
+        assertTrue(onMain { popupButton(activity, "操作する").isEnabled })
+    }
+
+    private fun withoutExternalActivity(block: () -> Unit) {
+        val launches = CopyOnWriteArrayList<Intent>()
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult {
+                launches.add(Intent(intent))
+                return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+            }
+        }
+        instrumentation.addMonitor(monitor)
+        try {
+            block()
+            instrumentation.waitForIdleSync()
+            assertTrue("別のActivityが起動されました。", launches.isEmpty())
+        } finally { instrumentation.removeMonitor(monitor) }
+    }
+
     private fun assertNoVoiceModeChoices(activity: Activity) = onMain {
         val choices = setOf("家電を声で操作", "TVの音声入力と連携", "TVの検索欄に文字入力")
         assertFalse(popupViews(activity).filterIsInstance<TextView>().any { it.isShown && it.text.toString() in choices })
@@ -333,7 +434,7 @@ class RemoteVoiceAndLayoutInstrumentedTest {
         val lighting: IrRemoteDevice,
         val power: IrRemoteAction,
     ) {
-        val capabilities = PhoneInfraredSender(instrumentation.targetContext).capabilities()
+        val capabilities = PhoneIrCapabilities(true, listOf(38_000..40_000))
         val sent = CopyOnWriteArrayList<RemoSignal>()
         val inline = InlineVoiceTestDoubles(television.id)
         val connections = AtvConnectionStore(instrumentation.targetContext)
@@ -341,12 +442,17 @@ class RemoteVoiceAndLayoutInstrumentedTest {
         var activity: InfraredRemotesActivity? = null
         fun open(learning: Boolean = false): InfraredRemotesActivity {
             val context = instrumentation.targetContext
+            val router = InfraredTransmitRouter(
+                loadSettings = { InfraredTransmitSettings() },
+                phoneCapabilities = { capabilities },
+                phoneTransmit = { signal -> sent.add(signal.copy(data = signal.data.toList())) },
+                remoTransmit = { _, _, _ -> error("Voice and layout tests must never send to Remo") },
+            )
             val callback = ActivityLifecycleCallback { next, stage ->
                 if (next is InfraredRemotesActivity && stage == Stage.CREATED) {
                     inline.install(next)
-                    val field = InfraredRemotesActivity::class.java.getDeclaredField("transmitSignal").apply { isAccessible = true }
-                    val fake: (RemoSignal) -> Unit = { signal -> sent.add(signal.copy(data = signal.data.toList())); SystemClock.sleep(20) }
-                    field.set(next, fake)
+                    InfraredRemotesActivity::class.java.getDeclaredField("transmitRouter\$delegate")
+                        .apply { isAccessible = true }.set(next, lazyOf(router))
                 }
             }
             val lifecycle = ActivityLifecycleMonitorRegistry.getInstance()
@@ -411,9 +517,6 @@ class RemoteVoiceAndLayoutInstrumentedTest {
             }, RemoteModel.PANASONIC_HK9488.id)
         val baseline = store.load()
         val fixture = Fixture(store, baseline, tv, light, power)
-        check(fixture.capabilities.hasEmitter && fixture.capabilities.problem == null && fixture.capabilities.carrierRangesHz.any { 40_000 in it }) {
-            "この端末では40 kHzのリモコンUIを検証できません。"
-        }
         val ids = setOf(tv.id, light.id)
         var primary: Throwable? = null
         try {
