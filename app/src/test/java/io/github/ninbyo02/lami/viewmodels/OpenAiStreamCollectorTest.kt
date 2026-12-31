@@ -21,6 +21,7 @@ class OpenAiStreamCollectorTest {
         val collector = collector(onActivity = { events += "activity" }, onContent = { events += it })
         val terminal = collector.collect(sse(
             ": keepalive",
+            "",
             chunk(thinking = "before answer"),
             chunk(content = "OK"),
             chunk(thinking = "after answer"),
@@ -90,6 +91,24 @@ class OpenAiStreamCollectorTest {
     }
 
     @Test
+    fun cancellationWhileReadingPreventsDispatchOfTheReceivedEvent() {
+        var cancelled = false
+        val updates = mutableListOf<String>()
+        val collector = collector(
+            ensureActive = { if (cancelled) throw CancellationException("stopped") },
+            onContent = { updates += it },
+        )
+        assertThrows(CancellationException::class.java) {
+            collector.collect {
+                cancelled = true
+                chunk(content = "late", reason = "stop")
+            }
+        }
+
+        assertTrue(updates.isEmpty())
+    }
+
+    @Test
     fun finalFlushRetainsSourceWhitespaceAndPublishesBufferedTextOnce() {
         val updates = mutableListOf<String>()
         val collector = collector(onContent = { updates += it })
@@ -125,7 +144,10 @@ class OpenAiStreamCollectorTest {
         flushOnDelta = flushOnDelta,
     )
 
-    private fun sse(vararg lines: String) = lines.joinToString("\n\n", postfix = "\n\n").byteInputStream()
+    private fun sse(vararg lines: String): () -> String? {
+        val iterator = lines.iterator()
+        return { if (iterator.hasNext()) iterator.next() else null }
+    }
 
     private fun chunk(content: String? = null, thinking: String? = null, reason: String? = null): String {
         val delta = JSONObject()

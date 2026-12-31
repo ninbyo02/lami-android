@@ -1,7 +1,5 @@
 package io.github.ninbyo02.lami.viewmodels
 
-import java.io.InputStream
-
 internal data class OpenAiStreamResult(
     val text: String,
     val model: String?,
@@ -30,26 +28,24 @@ internal class OpenAiStreamCollector(
 
     val receivedText: String get() = text.toString()
 
-    fun collect(response: InputStream): OpenAiCompatibleStreamChunk {
-        response.bufferedReader().use { reader ->
-            while (true) {
-                ensureActive()
-                val line = reader.readLine()
-                ensureActive()
-                if (line == null) {
-                    throw RemoteResponseException(RemoteResponseException.Reason.INCOMPLETE_STREAM)
-                }
-                val chunk = parseOpenAiCompatibleStreamingLine(line) ?: continue
-                if (!chunk.text.isNullOrEmpty() || !chunk.reasoningText.isNullOrEmpty()) {
-                    onActivity()
-                }
-                onChunk(chunk)
-                model = model ?: chunk.model
-                if (!chunk.text.isNullOrEmpty()) {
-                    appendContent(chunk.text)
-                }
-                if (chunk.done) return chunk
+    fun collect(readLine: () -> String?): OpenAiCompatibleStreamChunk {
+        while (true) {
+            ensureActive()
+            val line = readLine()
+            ensureActive()
+            if (line == null) {
+                throw RemoteResponseException(RemoteResponseException.Reason.INCOMPLETE_STREAM)
             }
+            val chunk = parseOpenAiCompatibleStreamingLine(line) ?: continue
+            if (!chunk.text.isNullOrEmpty() || !chunk.reasoningText.isNullOrEmpty()) {
+                onActivity()
+            }
+            onChunk(chunk)
+            model = model ?: chunk.model
+            if (!chunk.text.isNullOrEmpty()) {
+                appendContent(chunk.text)
+            }
+            if (chunk.done) return chunk
         }
     }
 

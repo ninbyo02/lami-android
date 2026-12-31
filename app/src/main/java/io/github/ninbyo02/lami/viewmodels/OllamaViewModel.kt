@@ -1248,8 +1248,9 @@ class OllamaViewModel(
         while (true) {
             terminal = withOpenAiCompatibleChatResponse(
                 transportProvider, config, request, base64Mp4 != null, requestGeneration, liveAttempt,
-                readResponse = collector::collect,
-            )
+            ) { response ->
+                response.bufferedReader().use { reader -> collector.collect(reader::readLine) }
+            }
             if (deviceTimeTool == null || terminal.finishReason != "tool_calls") break
             if (deviceTimeSent) throw IOException("端末時刻スキルが繰り返し呼び出されました。")
             if (!deviceTimeSharing.first()) break
