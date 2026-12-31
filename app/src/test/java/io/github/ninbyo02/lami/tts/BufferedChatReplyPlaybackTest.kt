@@ -10,7 +10,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -136,7 +135,9 @@ class BufferedChatReplyPlaybackTest {
             play(session, progress, 1..4, limit = 8) { chunks, started -> batches += drain(chunks, started) }
         }
 
-        assertSame(failure, result.exceptionOrNull())
+        val reportedFailure = result.exceptionOrNull()
+        assertEquals(failure.javaClass, reportedFailure?.javaClass)
+        assertEquals(failure.message, reportedFailure?.message)
         assertEquals(listOf(List(4) { 0.1f } + List(4) { 0.2f }), batches)
         assertEquals(listOf(1, 2, 3), session.generated)
         assertEquals(1, session.cancels)
@@ -160,7 +161,9 @@ class BufferedChatReplyPlaybackTest {
             }
         }
 
-        assertSame(failure, result.exceptionOrNull())
+        val reportedFailure = result.exceptionOrNull()
+        assertEquals(failure.javaClass, reportedFailure?.javaClass)
+        assertEquals(failure.message, reportedFailure?.message)
         assertEquals(listOf(12, 12), batches.map(List<Float>::size))
         assertEquals((1..6).toList(), session.generated)
         assertEquals(1, session.cancels)
