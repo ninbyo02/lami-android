@@ -303,6 +303,86 @@ class OllamaViewModelConnectionFailureTest {
     }
 
     @Test
+    fun `SSE chat keeps reasoning out of the answer and consumes content and usage on finish`() = runTest(dispatcher) {
+        LocalStreamingChatServer { _, out ->
+            out.write(
+                """
+                : keepalive
+
+                data: {"model":"sse-model","choices":[{"delta":{"reasoning_content":"fixture reasoning"}}]}
+
+                data: {"choices":[{"delta":{"content":"回答"}}]}
+
+                data: {"choices":[{"delta":{"content":"です。"},"finish_reason":"length"}],"usage":{"prompt_tokens":8,"completion_tokens":4}}
+
+                data: {"choices":[{"delta":{"content":"終了後の本文"}}]}
+                """.trimIndent() + "\n\n",
+            )
+        }.use { server ->
+            withReplyLoggingModel(server.url, RemoteProvider.OPENAI_COMPATIBLE,
+                ChatRepository(FakeMessageDao(), FakeChatDao())) { vm ->
+                vm.sendPrompt("fixture question", "fixture-model", includeHistory = false)
+
+                assertEquals("回答です。", (vm.uiState.value as UiState.Success).outputText)
+                val stats = requireNotNull(vm.latestInferenceStats.value)
+                assertEquals("sse-model", stats.modelName)
+                assertEquals("length", stats.finishReason)
+                assertEquals(8, stats.inputTokens)
+                assertEquals(4, stats.outputTokens)
+            }
+        }
+    }
+
+    @Test
+    fun `SSE chat rejects EOF before a finish event`() = runTest(dispatcher) {
+        LocalStreamingChatServer { _, out ->
+            out.write("data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n")
+        }.use { server ->
+            withReplyLoggingModel(server.url, RemoteProvider.OPENAI_COMPATIBLE,
+                ChatRepository(FakeMessageDao(), FakeChatDao())) { vm ->
+                vm.sendPrompt("fixture question", "fixture-model", includeHistory = false)
+
+                assertEquals(
+                    RemoteResponseException.Reason.INCOMPLETE_STREAM.userMessage,
+                    (vm.uiState.value as UiState.Error).errorMessage,
+                )
+                assertNull(vm.latestInferenceStats.value)
+            }
+        }
+    }
+
+    @Test
+    fun `SSE chat cancellation releases a blocked response read`() = runTest(dispatcher) {
+        val releaseResponse = CountDownLatch(1)
+        LocalStreamingChatServer { _, out ->
+            out.write("data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n")
+            out.flush()
+            check(releaseResponse.await(15, TimeUnit.SECONDS))
+        }.use { server ->
+            withReplyLoggingModel(server.url, RemoteProvider.OPENAI_COMPATIBLE,
+                ChatRepository(FakeMessageDao(), FakeChatDao())) { vm ->
+                val generation = async { vm.sendPrompt("fixture question", "fixture-model", includeHistory = false) }
+                try {
+                    val partial = withContext(Dispatchers.IO) {
+                        withTimeout(5_000) { vm.uiState.first { it is UiState.Streaming } }
+                    }
+                    assertEquals("partial", (partial as UiState.Streaming).partialText)
+                    vm.cancelRemoteRequest()
+                    withContext(Dispatchers.IO) { withTimeout(5_000) { generation.join() } }
+
+                    assertTrue(generation.isCancelled)
+                    assertEquals(partial, vm.uiState.value)
+                    assertNull(vm.latestInferenceStats.value)
+                    assertNull(vm.remoteInferenceProgress.value)
+                } finally {
+                    releaseResponse.countDown()
+                    generation.cancelAndJoin()
+                }
+            }
+        }
+    }
+
+    @Test
     fun `Ollama retries failed model details and reuses the next successful context window`() = runTest(dispatcher) {
         val showRequests = AtomicInteger()
         val outputBudgets = CopyOnWriteArrayList<Int>()
