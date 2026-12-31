@@ -4,8 +4,10 @@ import java.io.BufferedWriter
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.DataInputStream
+import java.io.InputStream
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.SocketException
 import java.util.concurrent.Executors
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLSocket
@@ -20,13 +22,14 @@ internal class LocalStreamingChatServer(
     private val listener: ServerSocket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1")),
     private val responseHeaders: Map<String, String> = emptyMap(),
     private val responseContentType: String = "application/json",
+    private val onChatClientDisconnected: (() -> Unit)? = null,
     private val chat: (JSONObject, BufferedWriter) -> Unit = { _, _ -> error("Unexpected chat request") },
 ) : Closeable {
     private val workers = Executors.newCachedThreadPool { task -> Thread(task, "shared-search-http").apply { isDaemon = true } }
     val url = "http://127.0.0.1:${listener.localPort}"
     private val accepting = thread(name = "shared-search-accept", isDaemon = true) {
         while (!listener.isClosed) {
-            val socket = try { listener.accept() } catch (_: java.net.SocketException) { break }
+            val socket = try { listener.accept() } catch (_: SocketException) { break }
             workers.execute {
                 socket.use {
                     socket.soTimeout = 15_000
@@ -58,9 +61,11 @@ internal class LocalStreamingChatServer(
                         ) {
                             out.write("HTTP/1.1 $chatStatus Fixture\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n")
                             chat(JSONObject(body.toString(Charsets.UTF_8)), out)
+                            awaitChatClientDisconnect(input, out)
                         } else if (headers.startsWith("POST /api/chat ") && nativeChat != null) {
                             out.write("HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\n\r\n")
                             nativeChat.invoke(JSONObject(body.toString(Charsets.UTF_8)), out)
+                            awaitChatClientDisconnect(input, out)
                         } else if (management != null) {
                             val (status, json) = management(headers.substringBefore("\r\n"), headers, body.toString(Charsets.UTF_8))
                             val payload = json.toString()
@@ -73,6 +78,17 @@ internal class LocalStreamingChatServer(
                 }
             }
         }
+    }
+
+    private fun awaitChatClientDisconnect(input: InputStream, out: BufferedWriter) {
+        val onDisconnected = onChatClientDisconnected ?: return
+        try {
+            out.flush()
+            check(input.read() == -1) { "Unexpected data after the chat request" }
+        } catch (_: SocketException) {
+            // A client closing with unread response bytes can reset the connection.
+        }
+        onDisconnected()
     }
 
     override fun close() {

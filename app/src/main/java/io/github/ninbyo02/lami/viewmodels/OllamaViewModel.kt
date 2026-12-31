@@ -12,7 +12,6 @@ import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.ninbyo02.lami.UiState
-import io.github.ninbyo02.lami.api.OllamaApiService
 import io.github.ninbyo02.lami.api.OllamaRequest
 import io.github.ninbyo02.lami.api.OllamaChatMessage
 import io.github.ninbyo02.lami.api.OllamaOptions
@@ -92,10 +91,8 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
-import okhttp3.ResponseBody
 import org.json.JSONObject
 import org.json.JSONArray
-import retrofit2.Call
 import java.io.IOException
 import java.net.URLEncoder
 import java.util.Locale
@@ -257,7 +254,7 @@ class OllamaViewModel(
     private val _remoteInferenceProgress = MutableStateFlow<RemoteInferenceProgress?>(null)
     internal val remoteInferenceProgress = _remoteInferenceProgress.asStateFlow()
     @Volatile
-    private var activeRemoteCall: Call<ResponseBody>? = null
+    private var activeRemoteCall: OkHttpCall? = null
     @Volatile
     private var activeOpenAiCompatibleCall: OkHttpCall? = null
     @Volatile
@@ -728,11 +725,11 @@ class OllamaViewModel(
                 validateUrlFormat(activeBaseUrl, authenticated = apiKey.isNotBlank())
             }
             require(transport.isValid) { transport.errorMessage ?: SERVER_SELECTION_REQUIRED_MESSAGE }
-            val nativeApi = when {
+            val nativeChat = when {
                 useCodex || activeRemoteProvider.usesOpenAiCompatibleApi() -> null
-                isLiveConversation -> RetrofitClient.forEndpoint(activeBaseUrl, apiKey, readTimeoutMs =
+                isLiveConversation -> RetrofitClient.streamingChatForEndpoint(activeBaseUrl, apiKey, readTimeoutMs =
                     LiveAnswerTimeouts.forRemote(attachmentUris.isNotEmpty() || audioUri != null || videoAttachmentUri != null).firstTextMs)
-                else -> RetrofitClient.forEndpoint(activeBaseUrl, apiKey)
+                else -> RetrofitClient.streamingChatForEndpoint(activeBaseUrl, apiKey)
             }
             val modelSource = ModelSource(activeBaseUrl.trimEnd('/'), activeRemoteProvider)
             val modelKey = ModelDetailsKey(modelSource, model.trim())
@@ -840,7 +837,7 @@ class OllamaViewModel(
                 }
             }
             suspend fun collectAnswer(attempt: LiveAnswerAttempt?): StreamingResult =
-                if (nativeApi == null) {
+                if (nativeChat == null) {
                     val serverPrompt = if (transcribeVideoAudio) {
                         val videoTranscript = transcribeLemonadeVideoAudio(
                             activeBaseUrl, model, requireNotNull(encodedAudio), requestGeneration, profile.connection,
@@ -882,7 +879,7 @@ class OllamaViewModel(
                         options = OllamaOptions(numPredict = remoteTokenBudget.effectiveOutputTokens),
                         keepAlive = if (activeRemoteProvider == RemoteProvider.OLLAMA) profile.unloadMode.ollamaKeepAlive() else null,
                     )
-                    collectStreamingResponse(nativeApi, request, requestGeneration, requestProgress, attempt)
+                    collectStreamingResponse(nativeChat(request), requestGeneration, requestProgress, attempt)
                 }
             val streamingResult = withContext(Dispatchers.IO) {
                 remoteTransportMutex.withLock {
@@ -892,7 +889,13 @@ class OllamaViewModel(
                         timeouts = LiveAnswerTimeouts.forRemote(
                             hasMedia = encodedImages.isNotEmpty() || encodedAudio != null || encodedVideo != null,
                         ),
-                        shouldRetry = { (it as? RemoteResponseException)?.reason != RemoteResponseException.Reason.GPU_BUSY },
+                        shouldRetry = { failure ->
+                            when ((failure as? RemoteResponseException)?.reason) {
+                                RemoteResponseException.Reason.GPU_BUSY,
+                                RemoteResponseException.Reason.RESPONSE_TOO_LARGE -> false
+                                else -> true
+                            }
+                        },
                         onRetry = { failure ->
                             Log.w("OllamaError", "Retrying live answer after ${failure.javaClass.simpleName}")
                             progress = LiveInferenceProgress(SystemClock.elapsedRealtime())
@@ -1038,139 +1041,143 @@ class OllamaViewModel(
     }
 
     private fun collectStreamingResponse(
-        api: OllamaApiService,
-        request: OllamaRequest,
+        call: OkHttpCall,
+        requestGeneration: Long,
+        requestProgress: RemoteInferenceProgress,
+        liveAttempt: LiveAnswerAttempt?,
+    ): StreamingResult {
+        activeRemoteCall = call
+        try {
+            ensureRemoteRequestGenerationActive(requestGeneration)
+            return call.useInferenceResponse({ ensureRemoteRequestGenerationActive(requestGeneration) }) { response ->
+                val body = response.body?.let { RemoteInferenceResponse(it) }
+                if (!response.isSuccessful) {
+                    throw remoteHttpResponseException(response.code, body?.readText())
+                }
+                if (body == null || response.code == 204 || response.code == 205) {
+                    throw RemoteResponseException(RemoteResponseException.Reason.EMPTY_RESPONSE)
+                }
+                readOllamaStreamingResponse(body, requestGeneration, requestProgress, liveAttempt)
+            }
+        } catch (failure: IOException) {
+            throw failure.toRemoteResponseException()
+        } finally {
+            if (activeRemoteCall === call) activeRemoteCall = null
+        }
+    }
+
+    private fun readOllamaStreamingResponse(
+        body: RemoteInferenceResponse,
         requestGeneration: Long,
         requestProgress: RemoteInferenceProgress,
         liveAttempt: LiveAnswerAttempt?,
     ): StreamingResult {
         val progress = requestProgress.progress
-        val call = api.generateTextStream(request)
-        activeRemoteCall = call
-        try {
-            ensureRemoteRequestGenerationActive(requestGeneration)
-            val response = call.execute()
-            ensureRemoteRequestGenerationActive(requestGeneration)
-            if (!response.isSuccessful) {
-                val error = response.errorBody()?.use { it.string() }
-                throw remoteHttpResponseException(response.code(), error)
-            }
+        val activeMarkdownStreamingMode = markdownStreamingMode
+        val streamAssembler = when (activeMarkdownStreamingMode) {
+            MarkdownStreamingMode.LAMI_RECOVERY_V1 -> SafeMarkdownStreamAssembler()
+            MarkdownStreamingMode.EDGE_GALLERY_COMPAT -> null
+        }
+        val edgeGalleryTextBuilder = StringBuilder()
+        val originalResponse = StringBuilder()
+        var doneReceived = false
+        val streamingUiUpdateIntervalMs = 80L
+        val priorityFlushChars = setOf('。', '、', '！', '？', '\n')
+        var lastUiUpdateAtMs = 0L
+        var latestFlushedText: String? = null
+        var finalChunk: StreamChunk? = null
+        var timeToFirstTokenMs: Long? = null
+        var assistantUpdateCount = 0
 
-            val body = response.body() ?: throw RemoteResponseException(RemoteResponseException.Reason.EMPTY_RESPONSE)
-            val activeMarkdownStreamingMode = markdownStreamingMode
-            val streamAssembler = when (activeMarkdownStreamingMode) {
-                MarkdownStreamingMode.LAMI_RECOVERY_V1 -> SafeMarkdownStreamAssembler()
-                MarkdownStreamingMode.EDGE_GALLERY_COMPAT -> null
+        while (true) {
+            ensureRemoteRequestGenerationActive(requestGeneration)
+            val rawLine = body.readLine() ?: break
+            ensureRemoteRequestGenerationActive(requestGeneration)
+            val line = rawLine.trim()
+            if (line.isEmpty()) {
+                continue
             }
-            val edgeGalleryTextBuilder = StringBuilder()
-            val originalResponse = StringBuilder()
-            var doneReceived = false
-            val streamingUiUpdateIntervalMs = 80L
-            val priorityFlushChars = setOf('。', '、', '！', '？', '\n')
-            var lastUiUpdateAtMs = 0L
-            var latestFlushedText: String? = null
-            var finalChunk: StreamChunk? = null
-            var timeToFirstTokenMs: Long? = null
-            var assistantUpdateCount = 0
-
-            body.charStream().buffered().use { reader ->
-                while (true) {
-                    ensureRemoteRequestGenerationActive(requestGeneration)
-                    val rawLine = reader.readLine() ?: break
-                    ensureRemoteRequestGenerationActive(requestGeneration)
-                    val line = rawLine.trim()
-                    if (line.isEmpty()) {
-                        continue
+            val chunk = parseStreamingChunk(line)
+            if (!chunk.text.isNullOrEmpty() || !chunk.reasoningText.isNullOrEmpty()) {
+                if (liveAttempt?.reportProgress() == false) throw CancellationException("live answer stopped")
+            }
+            chunk.decodeRate?.takeIf { it > 0.0 }?.let { progress.backendTokensPerSecond = it }
+            if (shouldCaptureFirstAssistantToken(timeToFirstTokenMs, chunk.text)) {
+                // assistant 本文の最初の非空トークン受信時刻をアプリ側で確定する。
+                timeToFirstTokenMs = progress.elapsedMs(SystemClock.elapsedRealtime())
+            }
+            val chunkText = chunk.text
+            if (chunkText != null) originalResponse.append(chunkText)
+            val shouldAppendChunk = when (activeMarkdownStreamingMode) {
+                MarkdownStreamingMode.LAMI_RECOVERY_V1 -> !chunkText.isNullOrBlank() ||
+                    (!latestFlushedText.isNullOrBlank() && chunkText?.any { it == '\n' || it == '\r' } == true)
+                MarkdownStreamingMode.EDGE_GALLERY_COMPAT -> !chunkText.isNullOrEmpty()
+            }
+            if (shouldAppendChunk && chunkText != null) {
+                val currentText = when (activeMarkdownStreamingMode) {
+                    // Streaming Markdown Recovery Engine v1: legacy safe markdown recovery path.
+                    MarkdownStreamingMode.LAMI_RECOVERY_V1 -> {
+                        val assembler = checkNotNull(streamAssembler)
+                        assembler.appendChunk(chunkText)
+                        assembler.buildDisplayText()
                     }
-                    val chunk = parseStreamingChunk(line)
-                    if (!chunk.text.isNullOrEmpty() || !chunk.reasoningText.isNullOrEmpty()) {
-                        if (liveAttempt?.reportProgress() == false) throw CancellationException("live answer stopped")
-                    }
-                    chunk.decodeRate?.takeIf { it > 0.0 }?.let { progress.backendTokensPerSecond = it }
-                    if (shouldCaptureFirstAssistantToken(timeToFirstTokenMs, chunk.text)) {
-                        // assistant 本文の最初の非空トークン受信時刻をアプリ側で確定する。
-                        timeToFirstTokenMs = progress.elapsedMs(SystemClock.elapsedRealtime())
-                    }
-                    val chunkText = chunk.text
-                    if (chunkText != null) originalResponse.append(chunkText)
-                    val shouldAppendChunk = when (activeMarkdownStreamingMode) {
-                        MarkdownStreamingMode.LAMI_RECOVERY_V1 -> !chunkText.isNullOrBlank() ||
-                            (!latestFlushedText.isNullOrBlank() && chunkText?.any { it == '\n' || it == '\r' } == true)
-                        MarkdownStreamingMode.EDGE_GALLERY_COMPAT -> !chunkText.isNullOrEmpty()
-                    }
-                    if (shouldAppendChunk && chunkText != null) {
-                        val currentText = when (activeMarkdownStreamingMode) {
-                            // Streaming Markdown Recovery Engine v1: legacy safe markdown recovery path.
-                            MarkdownStreamingMode.LAMI_RECOVERY_V1 -> {
-                                val assembler = checkNotNull(streamAssembler)
-                                assembler.appendChunk(chunkText)
-                                assembler.buildDisplayText()
-                            }
-                            MarkdownStreamingMode.EDGE_GALLERY_COMPAT -> {
-                                edgeGalleryTextBuilder.append(processEdgeGalleryCompatibleMarkdown(chunkText))
-                                edgeGalleryTextBuilder.toString()
-                            }
-                        }
-                        val nowMs = System.currentTimeMillis()
-                        val isIntervalElapsed = nowMs - lastUiUpdateAtMs >= streamingUiUpdateIntervalMs
-                        val endsWithPriorityChar =
-                            chunkText.lastOrNull() in priorityFlushChars ||
-                                currentText.lastOrNull() in priorityFlushChars
-                        if ((isIntervalElapsed || endsWithPriorityChar) && latestFlushedText != currentText) {
-                            ensureRemoteRequestGenerationActive(requestGeneration)
-                            publishStreamingText(requestProgress, currentText, liveAttempt = liveAttempt)
-                            assistantUpdateCount += 1
-                            lastUiUpdateAtMs = nowMs
-                            latestFlushedText = currentText
-                        }
-                    }
-                    if (chunk.done) {
-                        progress.complete(SystemClock.elapsedRealtime())
-                        finalChunk = chunk
-                        val currentText = when (activeMarkdownStreamingMode) {
-                            MarkdownStreamingMode.LAMI_RECOVERY_V1 -> checkNotNull(streamAssembler).buildDisplayText()
-                            MarkdownStreamingMode.EDGE_GALLERY_COMPAT -> edgeGalleryTextBuilder.toString()
-                        }
-                        if (currentText.isNotEmpty() && latestFlushedText != currentText) {
-                            publishStreamingText(requestProgress, currentText, liveAttempt = liveAttempt)
-                            assistantUpdateCount += 1
-                            latestFlushedText = currentText
-                        }
-                        doneReceived = true
-                        break
+                    MarkdownStreamingMode.EDGE_GALLERY_COMPAT -> {
+                        edgeGalleryTextBuilder.append(processEdgeGalleryCompatibleMarkdown(chunkText))
+                        edgeGalleryTextBuilder.toString()
                     }
                 }
+                val nowMs = System.currentTimeMillis()
+                val isIntervalElapsed = nowMs - lastUiUpdateAtMs >= streamingUiUpdateIntervalMs
+                val endsWithPriorityChar =
+                    chunkText.lastOrNull() in priorityFlushChars ||
+                        currentText.lastOrNull() in priorityFlushChars
+                if ((isIntervalElapsed || endsWithPriorityChar) && latestFlushedText != currentText) {
+                    ensureRemoteRequestGenerationActive(requestGeneration)
+                    publishStreamingText(requestProgress, currentText, liveAttempt = liveAttempt)
+                    assistantUpdateCount += 1
+                    lastUiUpdateAtMs = nowMs
+                    latestFlushedText = currentText
+                }
             }
-            if (!doneReceived) {
-                throw RemoteResponseException(RemoteResponseException.Reason.INCOMPLETE_STREAM)
-            }
-            val finalizedTextForPersist = when (activeMarkdownStreamingMode) {
-                // SafeMarkdownStreamAssembler の finalizeResult() は、保存に使ってよい最終本文を返す。
-                MarkdownStreamingMode.LAMI_RECOVERY_V1 -> checkNotNull(streamAssembler).finalizeResult()
-                MarkdownStreamingMode.EDGE_GALLERY_COMPAT -> edgeGalleryTextBuilder.toString().trim()
-            }
-            if (finalizedTextForPersist.isEmpty()) {
-                throw RemoteResponseException(RemoteResponseException.Reason.EMPTY_RESPONSE)
-            }
-            if (latestFlushedText != finalizedTextForPersist) {
-                ensureRemoteRequestGenerationActive(requestGeneration)
-                publishStreamingText(requestProgress, finalizedTextForPersist, liveAttempt = liveAttempt)
-                assistantUpdateCount += 1
-            }
-            return StreamingResult(
-                text = finalizedTextForPersist,
-                originalResponse = originalResponse.toString().trim().takeUnless { it == finalizedTextForPersist },
-                finalChunk = finalChunk,
-                timeToFirstTokenMs = timeToFirstTokenMs,
-                assistantUpdateCount = assistantUpdateCount,
-            )
-        } catch (failure: IOException) {
-            throw failure.toRemoteResponseException()
-        } finally {
-            if (activeRemoteCall === call) {
-                activeRemoteCall = null
+            if (chunk.done) {
+                progress.complete(SystemClock.elapsedRealtime())
+                finalChunk = chunk
+                val currentText = when (activeMarkdownStreamingMode) {
+                    MarkdownStreamingMode.LAMI_RECOVERY_V1 -> checkNotNull(streamAssembler).buildDisplayText()
+                    MarkdownStreamingMode.EDGE_GALLERY_COMPAT -> edgeGalleryTextBuilder.toString()
+                }
+                if (currentText.isNotEmpty() && latestFlushedText != currentText) {
+                    publishStreamingText(requestProgress, currentText, liveAttempt = liveAttempt)
+                    assistantUpdateCount += 1
+                    latestFlushedText = currentText
+                }
+                doneReceived = true
+                break
             }
         }
+        if (!doneReceived) {
+            throw RemoteResponseException(RemoteResponseException.Reason.INCOMPLETE_STREAM)
+        }
+        val finalizedTextForPersist = when (activeMarkdownStreamingMode) {
+            // SafeMarkdownStreamAssembler の finalizeResult() は、保存に使ってよい最終本文を返す。
+            MarkdownStreamingMode.LAMI_RECOVERY_V1 -> checkNotNull(streamAssembler).finalizeResult()
+            MarkdownStreamingMode.EDGE_GALLERY_COMPAT -> edgeGalleryTextBuilder.toString().trim()
+        }
+        if (finalizedTextForPersist.isEmpty()) {
+            throw RemoteResponseException(RemoteResponseException.Reason.EMPTY_RESPONSE)
+        }
+        if (latestFlushedText != finalizedTextForPersist) {
+            ensureRemoteRequestGenerationActive(requestGeneration)
+            publishStreamingText(requestProgress, finalizedTextForPersist, liveAttempt = liveAttempt)
+            assistantUpdateCount += 1
+        }
+        return StreamingResult(
+            text = finalizedTextForPersist,
+            originalResponse = originalResponse.toString().trim().takeUnless { it == finalizedTextForPersist },
+            finalChunk = finalChunk,
+            timeToFirstTokenMs = timeToFirstTokenMs,
+            assistantUpdateCount = assistantUpdateCount,
+        )
     }
 
     private suspend fun collectOpenAiCompatibleStreamingResponse(
@@ -1238,59 +1245,59 @@ class OllamaViewModel(
         val streamingUiUpdateIntervalMs = 80L
         val priorityFlushChars = setOf('。', '、', '！', '？', '\n')
         var deviceTimeSent = false
+        val responseBudget = RemoteInferenceResponseBudget()
 
         while (true) {
             finishReason = withOpenAiCompatibleChatResponse(
                 transportProvider, config, request, base64Mp4 != null, requestGeneration, liveAttempt,
-            ) { responseStream ->
+                responseBudget,
+            ) { body ->
                 var streamFinishReason: String? = null
-                responseStream.bufferedReader().use { reader ->
-                    while (true) {
-                        ensureRemoteRequestGenerationActive(requestGeneration)
-                        val rawLine = reader.readLine() ?: break
-                        ensureRemoteRequestGenerationActive(requestGeneration)
-                        val chunk = parseOpenAiCompatibleStreamingLine(rawLine) ?: continue
-                        if (!chunk.text.isNullOrEmpty() || !chunk.reasoningText.isNullOrEmpty()) {
-                            if (liveAttempt?.reportProgress() == false) throw CancellationException("live answer stopped")
+                while (true) {
+                    ensureRemoteRequestGenerationActive(requestGeneration)
+                    val rawLine = body.readLine() ?: break
+                    ensureRemoteRequestGenerationActive(requestGeneration)
+                    val chunk = parseOpenAiCompatibleStreamingLine(rawLine) ?: continue
+                    if (!chunk.text.isNullOrEmpty() || !chunk.reasoningText.isNullOrEmpty()) {
+                        if (liveAttempt?.reportProgress() == false) throw CancellationException("live answer stopped")
+                    }
+                    chunk.usage?.let { usage ->
+                        usage.decodeRate?.takeIf { it > 0.0 }?.let { progress.backendTokensPerSecond = it }
+                    }
+                    if (!deviceTimeSent && deviceTimeTool != null) {
+                        chunk.toolCalls?.let(deviceTimeTool::collect)
+                    }
+                    responseModel = responseModel ?: chunk.model
+                    val chunkText = chunk.text
+                    if (!chunkText.isNullOrEmpty()) {
+                        if (timeToFirstTokenMs == null) {
+                            timeToFirstTokenMs = progress.elapsedMs(SystemClock.elapsedRealtime())
                         }
-                        chunk.usage?.let { usage ->
-                            usage.decodeRate?.takeIf { it > 0.0 }?.let { progress.backendTokensPerSecond = it }
+                        // JSON has decoded the transport escapes. Keep source literals intact
+                        // in both direct-chat and Codex execution modes.
+                        textBuilder.append(chunkText)
+                        val codexSpeechUpdated = codexSpeech?.append(chunkText) == true
+                        val currentText = textBuilder.toString()
+                        val nowMs = System.currentTimeMillis()
+                        val isIntervalElapsed = nowMs - lastUiUpdateAtMs >= streamingUiUpdateIntervalMs
+                        val endsWithPriorityChar =
+                            chunkText.lastOrNull() in priorityFlushChars || currentText.lastOrNull() in priorityFlushChars
+                        if ((isIntervalElapsed || endsWithPriorityChar || codexSpeechUpdated) && latestFlushedText != currentText) {
+                            ensureRemoteRequestGenerationActive(requestGeneration)
+                            publishStreamingText(requestProgress, currentText, codexSpeechText = codexSpeech?.text, liveAttempt = liveAttempt)
+                            assistantUpdateCount += 1
+                            latestFlushedText = currentText
+                            lastUiUpdateAtMs = nowMs
                         }
-                        if (!deviceTimeSent && deviceTimeTool != null) {
-                            chunk.toolCalls?.let(deviceTimeTool::collect)
+                    }
+                    if (chunk.done) {
+                        finalUsage = chunk.usage
+                        codexReport = chunk.codexReport
+                        if (codexSettings != null) {
+                            codexHtmlManifest = CodexHtmlMessage.encode(config.baseUrl, chunk.codexHtmlArtifacts)
                         }
-                        responseModel = responseModel ?: chunk.model
-                        val chunkText = chunk.text
-                        if (!chunkText.isNullOrEmpty()) {
-                            if (timeToFirstTokenMs == null) {
-                                timeToFirstTokenMs = progress.elapsedMs(SystemClock.elapsedRealtime())
-                            }
-                            // JSON has decoded the transport escapes. Keep source literals intact
-                            // in both direct-chat and Codex execution modes.
-                            textBuilder.append(chunkText)
-                            val codexSpeechUpdated = codexSpeech?.append(chunkText) == true
-                            val currentText = textBuilder.toString()
-                            val nowMs = System.currentTimeMillis()
-                            val isIntervalElapsed = nowMs - lastUiUpdateAtMs >= streamingUiUpdateIntervalMs
-                            val endsWithPriorityChar =
-                                chunkText.lastOrNull() in priorityFlushChars || currentText.lastOrNull() in priorityFlushChars
-                            if ((isIntervalElapsed || endsWithPriorityChar || codexSpeechUpdated) && latestFlushedText != currentText) {
-                                ensureRemoteRequestGenerationActive(requestGeneration)
-                                publishStreamingText(requestProgress, currentText, codexSpeechText = codexSpeech?.text, liveAttempt = liveAttempt)
-                                assistantUpdateCount += 1
-                                latestFlushedText = currentText
-                                lastUiUpdateAtMs = nowMs
-                            }
-                        }
-                        if (chunk.done) {
-                            finalUsage = chunk.usage
-                            codexReport = chunk.codexReport
-                            if (codexSettings != null) {
-                                codexHtmlManifest = CodexHtmlMessage.encode(config.baseUrl, chunk.codexHtmlArtifacts)
-                            }
-                            streamFinishReason = chunk.finishReason ?: "stop"
-                            break
-                        }
+                        streamFinishReason = chunk.finishReason ?: "stop"
+                        break
                     }
                 }
                 streamFinishReason ?: throw RemoteResponseException(RemoteResponseException.Reason.INCOMPLETE_STREAM)
@@ -1359,8 +1366,8 @@ class OllamaViewModel(
         return withOpenAiCompatibleChatResponse(
             RemoteProvider.LEMONADE, RemoteProvider.LEMONADE.toOpenAiCompatibleConfig(baseUrl, connection),
             request, hasVideo = false, requestGeneration,
-        ) { stream ->
-            val response = parseRemoteResponseJson(stream.bufferedReader().readText())
+        ) { body ->
+            val response = parseRemoteResponseJson(body.readText())
             if (!response.isNull("error")) throw RemoteResponseException(RemoteResponseException.Reason.SERVER_ERROR)
             ensureRemoteRequestGenerationActive(requestGeneration)
             val choice = response.optJSONArray("choices")?.optJSONObject(0)
@@ -1377,7 +1384,8 @@ class OllamaViewModel(
         hasVideo: Boolean,
         requestGeneration: Long,
         liveAttempt: LiveAnswerAttempt? = null,
-        readResponse: (java.io.InputStream) -> T,
+        responseBudget: RemoteInferenceResponseBudget = RemoteInferenceResponseBudget(),
+        readResponse: (RemoteInferenceResponse) -> T,
     ): T {
         ensureRemoteRequestGenerationActive(requestGeneration)
         val client = when {
@@ -1394,12 +1402,14 @@ class OllamaViewModel(
         try {
             ensureRemoteRequestGenerationActive(requestGeneration)
             if (liveAttempt?.isCurrent?.invoke() == false) throw CancellationException("live answer stopped")
-            return call.execute().use { response ->
-                ensureRemoteRequestGenerationActive(requestGeneration)
+            return call.useInferenceResponse({ ensureRemoteRequestGenerationActive(requestGeneration) }) { response ->
+                val body = response.body?.let { RemoteInferenceResponse(it, responseBudget) }
                 if (response.isSuccessful) {
-                    return@use readResponse(response.body?.byteStream() ?: throw RemoteResponseException(RemoteResponseException.Reason.EMPTY_RESPONSE))
+                    return@useInferenceResponse readResponse(
+                        body ?: throw RemoteResponseException(RemoteResponseException.Reason.EMPTY_RESPONSE),
+                    )
                 }
-                val error = response.body?.string().orEmpty()
+                val error = body?.readText().orEmpty()
                 if (hasVideo && response.code in 400..499 &&
                     (error.contains("video input is not supported", ignoreCase = true) ||
                         error.contains("unsupported content[].type", ignoreCase = true) ||
