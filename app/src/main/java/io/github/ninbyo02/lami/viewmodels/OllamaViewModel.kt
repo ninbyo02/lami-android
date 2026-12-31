@@ -92,10 +92,8 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
-import okhttp3.ResponseBody
 import org.json.JSONObject
 import org.json.JSONArray
-import retrofit2.Call
 import java.io.IOException
 import java.net.URLEncoder
 import java.util.Locale
@@ -256,14 +254,7 @@ class OllamaViewModel(
     val latestInferenceStats: StateFlow<InferenceStats?> = _latestInferenceStats.asStateFlow()
     private val _remoteInferenceProgress = MutableStateFlow<RemoteInferenceProgress?>(null)
     internal val remoteInferenceProgress = _remoteInferenceProgress.asStateFlow()
-    @Volatile
-    private var activeRemoteCall: Call<ResponseBody>? = null
-    @Volatile
-    private var activeOpenAiCompatibleCall: OkHttpCall? = null
-    @Volatile
-    private var activeRemoteRequestJob: Job? = null
-    @Volatile
-    private var remoteRequestGeneration: Long = 0L
+    private val remoteRequests = RemoteRequestOwner()
     @Volatile
     private var markdownStreamingMode: MarkdownStreamingMode = MarkdownStreamingMode.DEFAULT
     @Volatile
@@ -658,34 +649,38 @@ class OllamaViewModel(
         userTextForDeviceTime: String? = prompt,
     ) {
         val job = currentCoroutineContext()[Job]
-        if (activeRemoteRequestJob != null && activeRemoteRequestJob !== job) cancelRemoteRequest()
-        activeRemoteRequestJob = job
-        val requestGeneration = beginRemoteRequestGeneration()
-        onPromptSubmitted()
-        cancelScheduledLemonadeUnload()
-        _uiState.value = UiState.Loading
-        _latestInferenceStats.value = null
-        _remoteInferenceProgress.value = null
+        var previousUnload: ScheduledLemonadeUnload? = null
+        val requestGeneration = remoteRequests.begin(job) {
+            previousUnload = scheduledLemonadeUnload.getAndSet(null)
+            onPromptSubmitted()
+            _uiState.value = UiState.Loading
+            _latestInferenceStats.value = null
+            _remoteInferenceProgress.value = null
+        }
+        previousUnload?.job?.cancel()
         var prepared: RemoteChatAttachments? = null
         var attachmentsRetained = false
+        var requestCancelled = false
         var scheduleUnload: (() -> Unit)? = null
         try {
             lemonadePendingMutex.withLock {
-                ensureRemoteRequestGenerationActive(requestGeneration)
+                remoteRequests.ensureActive(requestGeneration)
                 // The new request invalidates the record currently in DataStore, including
                 // a write that was already in progress when the old job was cancelled.
                 withContext(NonCancellable) {
                     settingsPreferences.clearPendingLemonadeAutoUnloadIf {
-                        isRemoteRequestGenerationActive(requestGeneration)
+                        remoteRequests.isActive(requestGeneration)
                     }
                 }
             }
-            ensureRemoteRequestGenerationActive(requestGeneration)
+            remoteRequests.ensureActive(requestGeneration)
             val activeBaseUrl = RetrofitClient.approvedBaseUrl(expectedBaseUrl)
             val profile = activeBaseUrl?.let { settingsPreferences.remoteProfileFor(it) }
             if (activeBaseUrl == null || profile == null || RetrofitClient.approvedBaseUrl(activeBaseUrl) == null) {
-                onResponseReceived(SERVER_SELECTION_REQUIRED_MESSAGE.length)
-                updateErrorState(SERVER_SELECTION_REQUIRED_MESSAGE)
+                remoteRequests.publishIfActive(requestGeneration) {
+                    onResponseReceived(SERVER_SELECTION_REQUIRED_MESSAGE.length)
+                    updateErrorState(SERVER_SELECTION_REQUIRED_MESSAGE)
+                }
                 return
             }
             val activeRemoteProvider = profile.provider
@@ -709,8 +704,10 @@ class OllamaViewModel(
             val instructions = listOfNotNull(conversationInstructions, replyContext?.modelInstructions)
                 .takeIf { it.isNotEmpty() }?.joinToString("\n\n")
             if (model == null) {
-                onResponseReceived("Please Choose A model".length)
-                _uiState.value = UiState.Success("Please Choose A model")
+                remoteRequests.publishIfActive(requestGeneration) {
+                    onResponseReceived("Please Choose A model".length)
+                    _uiState.value = UiState.Success("Please Choose A model")
+                }
                 return
             }
             check(activeRemoteProvider != RemoteProvider.CODEX) { "推論サービスを選び、CodexでPC作業をオンにしてください。" }
@@ -818,7 +815,7 @@ class OllamaViewModel(
                 _availableModels.value.any { it.name == model && it.transcribesVideoAudioSeparately }
             val preparedAttachmentUris = prepared?.savedUriStrings?.takeIf { it.isNotEmpty() }
             currentCoroutineContext().ensureActive()
-            ensureRemoteRequestGenerationActive(requestGeneration)
+            remoteRequests.ensureActive(requestGeneration)
             withContext(NonCancellable) {
                 onRequestPrepared?.invoke(preparedAttachmentUris)
                 attachmentsRetained = onRequestPrepared != null
@@ -826,14 +823,16 @@ class OllamaViewModel(
                 attachmentsRetained = attachmentsRetained || onAttachmentPrepared != null
             }
             currentCoroutineContext().ensureActive()
-            ensureRemoteRequestGenerationActive(requestGeneration)
+            remoteRequests.ensureActive(requestGeneration)
             onInferenceStarting?.invoke()
             currentCoroutineContext().ensureActive()
-            ensureRemoteRequestGenerationActive(requestGeneration)
+            remoteRequests.ensureActive(requestGeneration)
             var progress = LiveInferenceProgress(SystemClock.elapsedRealtime())
             val requiresFinalValidation = replyContext?.requiresFinalValidation == true
             var requestProgress = RemoteInferenceProgress(chatId, progress, requiresFinalValidation)
-            _remoteInferenceProgress.value = requestProgress
+            remoteRequests.publishIfActive(requestGeneration) {
+                _remoteInferenceProgress.value = requestProgress
+            }
             if (activeRemoteProvider != RemoteProvider.OLLAMA) {
                 withContext(Dispatchers.Main.immediate) {
                     getOrStartModelDetailsFetch(modelKey, profile.connection)
@@ -886,9 +885,9 @@ class OllamaViewModel(
                 }
             val streamingResult = withContext(Dispatchers.IO) {
                 remoteTransportMutex.withLock {
-                    ensureRemoteRequestGenerationActive(requestGeneration)
+                    remoteRequests.ensureActive(requestGeneration)
                     if (isLiveConversation && !useCodex) generateLiveAnswer(
-                        isCurrent = { isRemoteRequestGenerationActive(requestGeneration) },
+                        isCurrent = { remoteRequests.isActive(requestGeneration) },
                         timeouts = LiveAnswerTimeouts.forRemote(
                             hasMedia = encodedImages.isNotEmpty() || encodedAudio != null || encodedVideo != null,
                         ),
@@ -897,24 +896,23 @@ class OllamaViewModel(
                             Log.w("OllamaError", "Retrying live answer after ${failure.javaClass.simpleName}")
                             progress = LiveInferenceProgress(SystemClock.elapsedRealtime())
                             requestProgress = RemoteInferenceProgress(chatId, progress, requiresFinalValidation)
-                            _remoteInferenceProgress.value = requestProgress
-                            onLiveAnswerRetry?.invoke()
-                        },
-                        cancelGeneration = {
-                            if (isRemoteRequestGenerationActive(requestGeneration)) {
-                                activeRemoteCall?.cancel()
-                                activeOpenAiCompatibleCall?.cancel()
+                            val published = remoteRequests.publishIfActive(requestGeneration) {
+                                _remoteInferenceProgress.value = requestProgress
                             }
+                            if (published) onLiveAnswerRetry?.invoke()
                         },
+                        cancelGeneration = { remoteRequests.cancelCall(requestGeneration) },
                         generate = ::collectAnswer,
                     ) else collectAnswer(null)
                 }
             }
-            ensureRemoteRequestGenerationActive(requestGeneration)
+            remoteRequests.ensureActive(requestGeneration)
             val finalText = replyContext?.finalReply(streamingResult.text) ?: streamingResult.text
             if (finalText.isBlank()) {
-                onResponseReceived(0)
-                updateErrorState("Empty response")
+                remoteRequests.publishIfActive(requestGeneration) {
+                    onResponseReceived(0)
+                    updateErrorState("Empty response")
+                }
             } else {
                 val generationTimeMs = progress.elapsedMs(SystemClock.elapsedRealtime())
                 val finalChunk = streamingResult.finalChunk
@@ -957,13 +955,7 @@ class OllamaViewModel(
                     completionTokens = outputTokens,
                     assistantUpdateCount = streamingResult.assistantUpdateCount,
                 )
-                withContext(Dispatchers.Main.immediate) {
-                    ensureRemoteRequestGenerationActive(requestGeneration)
-                    latestInferenceStatsModelKey = modelKey
-                    _latestInferenceStats.value = stats.withModelContextWindow(modelKey)
-                }
-                ensureRemoteRequestGenerationActive(requestGeneration)
-                _uiState.value = UiState.Success(
+                val success = UiState.Success(
                     outputText = finalText,
                     codexReport = if (useCodex) streamingResult.codexReport?.takeUnless { requiresFinalValidation } ?: finalText else null,
                     codexSpeechText = streamingResult.codexSpeechText?.takeUnless { requiresFinalValidation },
@@ -971,6 +963,13 @@ class OllamaViewModel(
                     originalResponse = (streamingResult.originalResponse ?: streamingResult.text).takeUnless { it == finalText },
                     localWeatherMemory = (replyContext as? LocalReplyContext)?.turnMemory()?.encode(),
                 )
+                withContext(Dispatchers.Main.immediate) {
+                    remoteRequests.publishIfActive(requestGeneration) {
+                        latestInferenceStatsModelKey = modelKey
+                        _latestInferenceStats.value = stats.withModelContextWindow(modelKey)
+                        _uiState.value = success
+                    }
+                }
                 if (!useCodex && activeRemoteProvider == RemoteProvider.LEMONADE && profile.unloadMode.delayMs != null) {
                     scheduleUnload = {
                         scheduleLemonadeAutoUnloadIfNeeded(
@@ -984,57 +983,40 @@ class OllamaViewModel(
                 }
             }
         } catch (cancelled: CancellationException) {
+            requestCancelled = true
             Log.i("OllamaCancel", "Remote request cancelled")
-            if (isRemoteRequestGenerationActive(requestGeneration)) {
-                _latestInferenceStats.value = null
-            }
             throw cancelled
         } catch (failure: Exception) {
-            if (!isRemoteRequestGenerationActive(requestGeneration)) return
             val message = failure.message ?: "サーバーから応答を取得できませんでした。"
-            Log.e("OllamaError", "Remote request failed: ${failure.remoteFailureLogDetails()}")
-            onResponseReceived(message.length)
-            _latestInferenceStats.value = null
-            updateErrorState(message)
+            remoteRequests.publishIfActive(requestGeneration) {
+                Log.e("OllamaError", "Remote request failed: ${failure.remoteFailureLogDetails()}")
+                onResponseReceived(message.length)
+                _latestInferenceStats.value = null
+                updateErrorState(message)
+            }
         } finally {
-            if (!attachmentsRetained) prepared?.delete()
-            if (isRemoteRequestGenerationActive(requestGeneration)) _remoteInferenceProgress.value = null
-            if (activeRemoteRequestJob === job) activeRemoteRequestJob = null
-            if (isRemoteRequestGenerationActive(requestGeneration) && job?.isCancelled != true) scheduleUnload?.invoke()
+            try {
+                if (!attachmentsRetained) prepared?.delete()
+            } finally {
+                val finished = remoteRequests.finish(requestGeneration) {
+                    if (requestCancelled) _latestInferenceStats.value = null
+                    _remoteInferenceProgress.value = null
+                }
+                if (finished && job?.isCancelled != true) scheduleUnload?.invoke()
+            }
         }
     }
 
-    internal fun hasActiveRemoteRequest(): Boolean = activeRemoteRequestJob?.isActive == true
+    internal fun hasActiveRemoteRequest(): Boolean = remoteRequests.hasActiveRequest()
 
     fun cancelRemoteRequest() {
-        remoteRequestGeneration += 1
-        cancelScheduledLemonadeUnload()
-        val job = activeRemoteRequestJob
-        val call = activeRemoteCall
-        val compatibleCall = activeOpenAiCompatibleCall
-        activeRemoteCall = null
-        activeOpenAiCompatibleCall = null
-        activeRemoteRequestJob = null
-        job?.cancel()
-        call?.cancel()
-        compatibleCall?.cancel()
-        _latestInferenceStats.value = null
-        _remoteInferenceProgress.value = null
-    }
-
-    private fun beginRemoteRequestGeneration(): Long {
-        remoteRequestGeneration += 1
-        return remoteRequestGeneration
-    }
-
-    private fun isRemoteRequestGenerationActive(requestGeneration: Long): Boolean {
-        return remoteRequestGeneration == requestGeneration
-    }
-
-    private fun ensureRemoteRequestGenerationActive(requestGeneration: Long) {
-        if (!isRemoteRequestGenerationActive(requestGeneration) || activeRemoteRequestJob?.isCancelled == true) {
-            throw CancellationException("remote request stopped")
+        var scheduled: ScheduledLemonadeUnload? = null
+        remoteRequests.cancel {
+            scheduled = scheduledLemonadeUnload.getAndSet(null)
+            _latestInferenceStats.value = null
+            _remoteInferenceProgress.value = null
         }
+        scheduled?.job?.cancel()
     }
 
     private fun collectStreamingResponse(
@@ -1046,11 +1028,12 @@ class OllamaViewModel(
     ): StreamingResult {
         val progress = requestProgress.progress
         val call = api.generateTextStream(request)
-        activeRemoteCall = call
+        val cancelCall = call::cancel
+        remoteRequests.registerCall(requestGeneration, cancelCall)
         try {
-            ensureRemoteRequestGenerationActive(requestGeneration)
+            remoteRequests.ensureActive(requestGeneration)
             val response = call.execute()
-            ensureRemoteRequestGenerationActive(requestGeneration)
+            remoteRequests.ensureActive(requestGeneration)
             if (!response.isSuccessful) {
                 val error = response.errorBody()?.use { it.string() }
                 throw remoteHttpResponseException(response.code(), error)
@@ -1075,9 +1058,9 @@ class OllamaViewModel(
 
             body.charStream().buffered().use { reader ->
                 while (true) {
-                    ensureRemoteRequestGenerationActive(requestGeneration)
+                    remoteRequests.ensureActive(requestGeneration)
                     val rawLine = reader.readLine() ?: break
-                    ensureRemoteRequestGenerationActive(requestGeneration)
+                    remoteRequests.ensureActive(requestGeneration)
                     val line = rawLine.trim()
                     if (line.isEmpty()) {
                         continue
@@ -1117,8 +1100,7 @@ class OllamaViewModel(
                             chunkText.lastOrNull() in priorityFlushChars ||
                                 currentText.lastOrNull() in priorityFlushChars
                         if ((isIntervalElapsed || endsWithPriorityChar) && latestFlushedText != currentText) {
-                            ensureRemoteRequestGenerationActive(requestGeneration)
-                            publishStreamingText(requestProgress, currentText, liveAttempt = liveAttempt)
+                            publishStreamingText(requestGeneration, requestProgress, currentText, liveAttempt = liveAttempt)
                             assistantUpdateCount += 1
                             lastUiUpdateAtMs = nowMs
                             latestFlushedText = currentText
@@ -1132,7 +1114,7 @@ class OllamaViewModel(
                             MarkdownStreamingMode.EDGE_GALLERY_COMPAT -> edgeGalleryTextBuilder.toString()
                         }
                         if (currentText.isNotEmpty() && latestFlushedText != currentText) {
-                            publishStreamingText(requestProgress, currentText, liveAttempt = liveAttempt)
+                            publishStreamingText(requestGeneration, requestProgress, currentText, liveAttempt = liveAttempt)
                             assistantUpdateCount += 1
                             latestFlushedText = currentText
                         }
@@ -1153,8 +1135,7 @@ class OllamaViewModel(
                 throw RemoteResponseException(RemoteResponseException.Reason.EMPTY_RESPONSE)
             }
             if (latestFlushedText != finalizedTextForPersist) {
-                ensureRemoteRequestGenerationActive(requestGeneration)
-                publishStreamingText(requestProgress, finalizedTextForPersist, liveAttempt = liveAttempt)
+                publishStreamingText(requestGeneration, requestProgress, finalizedTextForPersist, liveAttempt = liveAttempt)
                 assistantUpdateCount += 1
             }
             return StreamingResult(
@@ -1167,9 +1148,7 @@ class OllamaViewModel(
         } catch (failure: IOException) {
             throw failure.toRemoteResponseException()
         } finally {
-            if (activeRemoteCall === call) {
-                activeRemoteCall = null
-            }
+            remoteRequests.releaseCall(requestGeneration, cancelCall)
         }
     }
 
@@ -1246,9 +1225,9 @@ class OllamaViewModel(
                 var streamFinishReason: String? = null
                 responseStream.bufferedReader().use { reader ->
                     while (true) {
-                        ensureRemoteRequestGenerationActive(requestGeneration)
+                        remoteRequests.ensureActive(requestGeneration)
                         val rawLine = reader.readLine() ?: break
-                        ensureRemoteRequestGenerationActive(requestGeneration)
+                        remoteRequests.ensureActive(requestGeneration)
                         val chunk = parseOpenAiCompatibleStreamingLine(rawLine) ?: continue
                         if (!chunk.text.isNullOrEmpty() || !chunk.reasoningText.isNullOrEmpty()) {
                             if (liveAttempt?.reportProgress() == false) throw CancellationException("live answer stopped")
@@ -1275,8 +1254,9 @@ class OllamaViewModel(
                             val endsWithPriorityChar =
                                 chunkText.lastOrNull() in priorityFlushChars || currentText.lastOrNull() in priorityFlushChars
                             if ((isIntervalElapsed || endsWithPriorityChar || codexSpeechUpdated) && latestFlushedText != currentText) {
-                                ensureRemoteRequestGenerationActive(requestGeneration)
-                                publishStreamingText(requestProgress, currentText, codexSpeechText = codexSpeech?.text, liveAttempt = liveAttempt)
+                                publishStreamingText(
+                                    requestGeneration, requestProgress, currentText, codexSpeechText = codexSpeech?.text, liveAttempt = liveAttempt,
+                                )
                                 assistantUpdateCount += 1
                                 latestFlushedText = currentText
                                 lastUiUpdateAtMs = nowMs
@@ -1298,7 +1278,7 @@ class OllamaViewModel(
             if (deviceTimeTool == null || finishReason != "tool_calls") break
             if (deviceTimeSent) throw IOException("端末時刻スキルが繰り返し呼び出されました。")
             if (!deviceTimeSharing.first()) break
-            ensureRemoteRequestGenerationActive(requestGeneration)
+            remoteRequests.ensureActive(requestGeneration)
             deviceTimeTool.complete(request, textBuilder.toString())
             deviceTimeSent = true
             progress.backendTokensPerSecond = null
@@ -1310,8 +1290,9 @@ class OllamaViewModel(
             throw RemoteResponseException(RemoteResponseException.Reason.EMPTY_RESPONSE)
         }
         if (latestFlushedText != finalText) {
-            ensureRemoteRequestGenerationActive(requestGeneration)
-            publishStreamingText(requestProgress, finalText, codexSpeechText = codexSpeech?.text, liveAttempt = liveAttempt)
+            publishStreamingText(
+                requestGeneration, requestProgress, finalText, codexSpeechText = codexSpeech?.text, liveAttempt = liveAttempt,
+            )
             assistantUpdateCount += 1
         }
         return StreamingResult(
@@ -1336,16 +1317,19 @@ class OllamaViewModel(
     }
 
     private fun publishStreamingText(
+        requestGeneration: Long,
         requestProgress: RemoteInferenceProgress,
         text: String,
         codexSpeechText: String? = null,
         liveAttempt: LiveAnswerAttempt? = null,
     ) {
-        if (liveAttempt != null && (text.isBlank() || !liveAttempt.publishText())) return
-        if (requestProgress.requiresFinalValidation) return
-        requestProgress.publishText(text, SystemClock.elapsedRealtime())
-        onResponseReceived(text.length)
-        _uiState.value = UiState.Streaming(text, isCodex = codexSpeechText != null, codexSpeechText = codexSpeechText)
+        remoteRequests.publishIfActive(requestGeneration) {
+            if (liveAttempt != null && (text.isBlank() || !liveAttempt.publishText())) return@publishIfActive
+            if (requestProgress.requiresFinalValidation) return@publishIfActive
+            requestProgress.publishText(text, SystemClock.elapsedRealtime())
+            onResponseReceived(text.length)
+            _uiState.value = UiState.Streaming(text, isCodex = codexSpeechText != null, codexSpeechText = codexSpeechText)
+        }
     }
 
     private fun transcribeLemonadeVideoAudio(
@@ -1362,7 +1346,7 @@ class OllamaViewModel(
         ) { stream ->
             val response = parseRemoteResponseJson(stream.bufferedReader().readText())
             if (!response.isNull("error")) throw RemoteResponseException(RemoteResponseException.Reason.SERVER_ERROR)
-            ensureRemoteRequestGenerationActive(requestGeneration)
+            remoteRequests.ensureActive(requestGeneration)
             val choice = response.optJSONArray("choices")?.optJSONObject(0)
             val transcript = choice?.optJSONObject("message")?.opt("content") as? String
             transcript?.trim()?.takeIf { it.isNotEmpty() }
@@ -1379,7 +1363,7 @@ class OllamaViewModel(
         liveAttempt: LiveAnswerAttempt? = null,
         readResponse: (java.io.InputStream) -> T,
     ): T {
-        ensureRemoteRequestGenerationActive(requestGeneration)
+        remoteRequests.ensureActive(requestGeneration)
         val client = when {
             liveAttempt?.timeouts == LiveAnswerTimeouts.REMOTE_MEDIA -> longInferenceHttpClient
             liveAttempt != null -> liveInferenceHttpClient
@@ -1390,12 +1374,13 @@ class OllamaViewModel(
             Request.Builder().url("${config.baseUrl}chat/completions").bearerToken(config.defaultApiKey)
                 .post(request.toString().encodeToByteArray().toRequestBody(jsonMediaType)).build(),
         )
-        activeOpenAiCompatibleCall = call
+        val cancelCall = call::cancel
+        remoteRequests.registerCall(requestGeneration, cancelCall)
         try {
-            ensureRemoteRequestGenerationActive(requestGeneration)
+            remoteRequests.ensureActive(requestGeneration)
             if (liveAttempt?.isCurrent?.invoke() == false) throw CancellationException("live answer stopped")
             return call.execute().use { response ->
-                ensureRemoteRequestGenerationActive(requestGeneration)
+                remoteRequests.ensureActive(requestGeneration)
                 if (response.isSuccessful) {
                     return@use readResponse(response.body?.byteStream() ?: throw RemoteResponseException(RemoteResponseException.Reason.EMPTY_RESPONSE))
                 }
@@ -1412,12 +1397,8 @@ class OllamaViewModel(
         } catch (failure: IOException) {
             throw failure.toRemoteResponseException()
         } finally {
-            if (activeOpenAiCompatibleCall === call) activeOpenAiCompatibleCall = null
+            remoteRequests.releaseCall(requestGeneration, cancelCall)
         }
-    }
-
-    private fun cancelScheduledLemonadeUnload() {
-        scheduledLemonadeUnload.getAndSet(null)?.job?.cancel()
     }
 
     private fun launchScheduledLemonadeUnload(
@@ -1439,16 +1420,19 @@ class OllamaViewModel(
             }
         }
         val candidate = ScheduledLemonadeUnload(job, target, requestGeneration)
-        while (isRemoteRequestGenerationActive(requestGeneration) && !hasActiveRemoteRequest()) {
+        var replaced: ScheduledLemonadeUnload? = null
+        val scheduled = remoteRequests.publishIfIdle(requestGeneration) {
             val previous = scheduledLemonadeUnload.get()
-            if (previous != null && previous.requestGeneration >= requestGeneration) break
-            if (scheduledLemonadeUnload.compareAndSet(previous, candidate)) {
-                previous?.job?.cancel()
-                if (!job.start()) scheduledLemonadeUnload.compareAndSet(candidate, null)
-                return
-            }
+            if (previous != null && previous.requestGeneration >= requestGeneration) return@publishIfIdle false
+            replaced = scheduledLemonadeUnload.getAndSet(candidate)
+            true
         }
-        job.cancel()
+        if (!scheduled) {
+            job.cancel()
+            return
+        }
+        replaced?.job?.cancel()
+        if (!job.start()) scheduledLemonadeUnload.compareAndSet(candidate, null)
     }
 
     private fun RemoteConnectionProfile.lemonadeUnloadTarget(selectedUrl: String): LemonadeUnloadTarget? {
@@ -1463,7 +1447,7 @@ class OllamaViewModel(
 
     private fun isLemonadeUnloadCurrent(scheduled: ScheduledLemonadeUnload): Boolean =
         scheduledLemonadeUnload.get() === scheduled && scheduled.job.isActive &&
-            isRemoteRequestGenerationActive(scheduled.requestGeneration) && !hasActiveRemoteRequest() &&
+            remoteRequests.isIdleAt(scheduled.requestGeneration) &&
             normalizeServerBaseUrl(baseUrl.value) == scheduled.target.baseUrl
 
     private suspend fun currentLemonadeUnloadProfile(
@@ -1498,7 +1482,7 @@ class OllamaViewModel(
         }
         // Only startup can restore a saved reservation. A request in this ViewModel
         // clears the previous reservation and owns any replacement it schedules.
-        if (remoteRequestGeneration == 0L) {
+        if (remoteRequests.isIdleAt(0L)) {
             launchScheduledLemonadeUnload(target, 0L) { restored ->
                 delay((pending.deadlineEpochMs - System.currentTimeMillis()).coerceAtLeast(0))
                 runLemonadeAutoUnload(pending, restored)
@@ -1608,7 +1592,6 @@ class OllamaViewModel(
     }
 
     override fun onCleared() {
-        cancelScheduledLemonadeUnload()
         cancelRemoteRequest()
         super.onCleared()
     }
@@ -2101,7 +2084,7 @@ class OllamaViewModel(
     fun loadAvailableModels() {
         viewModelScope.launch {
             val generation = ++modelLoadGeneration
-            val requestGeneration = remoteRequestGeneration
+            val requestGeneration = remoteRequests.currentGeneration
             val uiStateBeforeLoad = when (val state = _uiState.value) {
                 UiState.Initial, is UiState.Error, is UiState.ModelsLoaded ->
                     state.takeUnless { hasActiveRemoteRequest() }
@@ -2152,10 +2135,11 @@ class OllamaViewModel(
 
     private fun publishModelLoadUiState(requestGeneration: Long, previousState: UiState?, result: UiState) {
         // A newer inference can complete and reset UiState while the model load is suspended.
-        if (previousState == null || !isRemoteRequestGenerationActive(requestGeneration) || hasActiveRemoteRequest()) {
-            return
+        if (previousState == null) return
+        val published = remoteRequests.publishIfIdle(requestGeneration) {
+            _uiState.compareAndSet(previousState, result)
         }
-        if (_uiState.compareAndSet(previousState, result) && result is UiState.Error) {
+        if (published && result is UiState.Error) {
             persistErrorCause(result.errorMessage)
         }
     }
