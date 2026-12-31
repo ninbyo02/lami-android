@@ -42,6 +42,16 @@ internal class LocalSpeechPlayback : AbstractCoroutineContextElement(Key) {
 
     fun drained() = presented(renderedFrames)
 
+    /** The next AudioTrack starts counting frames at zero. */
+    fun finishTrack() {
+        drained()
+        forgetPlayed()
+        renderedFrames = 0L
+        playedFrames = 0L
+    }
+
+    fun discard() = pending.clear()
+
     private fun forgetPlayed() {
         while (pending.firstOrNull()?.endFrame?.let { it <= playedFrames } == true) pending.removeFirst()
     }
