@@ -66,13 +66,13 @@ internal fun AssistantCaptureEffect(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val destinationId = (lifecycleOwner as? NavBackStackEntry)?.id ?: return
     val lifecycle = lifecycleOwner.lifecycle
-    val destinationId = (lifecycleOwner as? NavBackStackEntry)?.id
     val lifecycleState by lifecycle.currentStateFlow.collectAsState()
     val resumed = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
     val requests by IntegratedAssistantRequests.state.collectAsState()
     // An outgoing screen must never claim or cancel the incoming screen's request.
-    val request = (requests.active ?: requests.pending).takeIf { requests.captureDestinationId == destinationId }
+    val request = (requests.active ?: requests.pending).takeIf { requests.isCaptureDestination(destinationId) }
     val requestId = request?.id
     val latestOnTranscript by rememberUpdatedState(onTranscript)
     val latestOnFailure by rememberUpdatedState(onFailure)
@@ -104,21 +104,21 @@ internal fun AssistantCaptureEffect(
     }
 
     // Leaving this screen, including during a permission request, invalidates it.
-    DisposableEffect(requestId) {
+    DisposableEffect(requestId, destinationId) {
         onDispose {
             if (Log.isLoggable(ASSISTANT_CAPTURE_LOG_TAG, Log.DEBUG))
                 Log.d(ASSISTANT_CAPTURE_LOG_TAG, "dispose request=$requestId destination=$destinationId")
-            requestId?.let(IntegratedAssistantRequests::cancelIfInFlight)
+            requestId?.let { IntegratedAssistantRequests.cancelForDestination(it, destinationId) }
         }
     }
 
-    LaunchedEffect(requestId, resumed, microphoneGranted, permissionRequestId, busy, microphone) {
+    LaunchedEffect(requestId, destinationId, resumed, microphoneGranted, permissionRequestId, busy, microphone) {
         if (Log.isLoggable(ASSISTANT_CAPTURE_LOG_TAG, Log.DEBUG))
             Log.d(ASSISTANT_CAPTURE_LOG_TAG, "effect request=$requestId destination=$destinationId resumed=$resumed microphone_granted=$microphoneGranted permission=$permissionRequestId busy=$busy microphone=$microphone")
         val current = request ?: return@LaunchedEffect
         if (!resumed) return@LaunchedEffect
         if (!isAssistantInputUnlocked(context)) {
-            IntegratedAssistantRequests.cancel(current.id)
+            IntegratedAssistantRequests.cancelForDestination(current.id, destinationId)
             return@LaunchedEffect
         }
         if (busy) {
@@ -160,7 +160,7 @@ internal fun AssistantCaptureEffect(
                 }
                 ChatLiveSpeechResult.Recognized(command)
             }
-                ?: captureOnce(context, microphone, owned.id, owned.fromWakeWord, latestPrepareWakeReply)
+                ?: captureOnce(context, microphone, owned.id, destinationId, owned.fromWakeWord, latestPrepareWakeReply)
             if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
                 !isAssistantInputUnlocked(context)) return@LaunchedEffect
             if (result is ChatLiveSpeechResult.Recognized &&
@@ -218,7 +218,7 @@ internal fun AssistantCaptureEffect(
             screenImage?.let { ChatCameraCapture.delete(context.applicationContext, it) }
             // An interrupted capture invalidates its ID. Normal finish already
             // removed active ownership, so its transcript remains deliverable.
-            IntegratedAssistantRequests.cancelIfInFlight(owned.id)
+            IntegratedAssistantRequests.cancelForDestination(owned.id, destinationId)
         }
     }
 }
@@ -230,6 +230,7 @@ private suspend fun captureOnce(
     context: Context,
     microphone: LiveConversationMicPreference,
     requestId: Long,
+    destinationId: String,
     fromWakeWord: Boolean = false,
     prepareWakeReply: suspend () -> FloatArray? = { null },
 ): ChatLiveSpeechResult? = withTimeoutOrNull(25_000L) {
@@ -237,7 +238,7 @@ private suspend fun captureOnce(
         WakeWordStandby.acquireInteractiveCommunicationRoute().use {
             val authorized = { IntegratedAssistantRequests.isLatest(requestId) && isAssistantInputUnlocked(context) }
             if (!authorized()) {
-                IntegratedAssistantRequests.cancel(requestId)
+                IntegratedAssistantRequests.cancelForDestination(requestId, destinationId)
                 return@withTimeoutOrNull null
             }
             val mediaVolume = if (fromWakeWord) {
@@ -247,7 +248,7 @@ private suspend fun captureOnce(
                 context, microphone, prepareWakeReply, requireBluetoothMedia = true, authorized = authorized,
             )
             if (!authorized()) {
-                IntegratedAssistantRequests.cancel(requestId)
+                IntegratedAssistantRequests.cancelForDestination(requestId, destinationId)
                 return@withTimeoutOrNull null
             }
             val route = ChatLiveConversationAudioRoute.open(context, microphone)
@@ -260,7 +261,7 @@ private suspend fun captureOnce(
                     )
                 }
                 if (!authorized()) {
-                    IntegratedAssistantRequests.cancel(requestId)
+                    IntegratedAssistantRequests.cancelForDestination(requestId, destinationId)
                     return@withTimeoutOrNull null
                 }
                 val onListening = { IntegratedAssistantRequests.updateStatus(requestId, "話しかけてください") }
