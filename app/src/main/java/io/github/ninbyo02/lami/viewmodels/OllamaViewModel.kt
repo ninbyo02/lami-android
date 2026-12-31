@@ -1032,6 +1032,7 @@ class OllamaViewModel(
         remoteRequests.registerCall(requestGeneration, cancelCall)
         try {
             remoteRequests.ensureActive(requestGeneration)
+            if (liveAttempt?.isCurrent?.invoke() == false) throw CancellationException("live answer stopped")
             val response = call.execute()
             remoteRequests.ensureActive(requestGeneration)
             if (!response.isSuccessful) {
