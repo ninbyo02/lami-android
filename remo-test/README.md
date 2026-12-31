@@ -81,15 +81,15 @@ Local API は「新しい信号を待つ API」ではありません。受信時
 
 ## 読み取り失敗時の診断
 
-最新の HTTP 応答はアプリの私有領域 `files/remo-last-http-response.json` に保存します。JSON を読めなかった場合は、元の応答本文・HTTP ステータス・Content-Type・Server・受信バイト数・解析エラーの理由を `files/remo-last-read-error.json` にも保存します。後で 404 が返っても、直近の解析失敗の記録は残ります。記録失敗によって赤外線の受信や送信を止めることはありません。
+直近の受信診断はアプリの私有キャッシュ `cache/remo-last-receive-attempt.json` に保存します。保存項目は記録時刻、取得結果、HTTPステータス、受信バイト数、エラーの種別と対象項目、周波数、区間数です。解析に失敗した場合は、直近の失敗の要約を `cache/remo-last-read-error.json` にも記録します。後で404が返っても、この要約は24時間確認できます。アプリの起動時、新しい取得の開始時、または詳細を開いたときに期限切れの記録と旧版の受信診断ファイルを削除します。
 
-共通の「機器・ボタンを登録、学習する」画面では、GETによる約20秒の取得待ちに限り、一時的な通信失敗と実機で確認した特定の未完了JSONを再確認します。波形の修復や送信の再試行はしません。最新の取得結果は `files/remo-last-receive-attempt.json` に記録し、HTTP応答がない通信エラーも区別して残します。取消後の遅い応答は取得結果へ採用しません。詳細は[共通機能の説明](../infrared/README.md)を参照してください。
+共通の「機器・ボタンを登録、学習する」画面では、GETによる約20秒の取得待ちに限り、一時的な通信失敗と実機で確認した特定の未完了JSONを再確認します。診断ではHTTP応答がない通信エラーも区別します。取消後の遅い応答は取得結果へ採用しません。 [共通機能の説明](../infrared/README.md)
 
 デバッグ APK の診断記録は次のコマンドで取り出せます。実際に読み取りエラーが起きた後に実行してください。
 
 ```bash
 adb exec-out run-as io.github.ninbyo02.remotest \
-  cat files/remo-last-read-error.json > remo-read-error.json
+  cat cache/remo-last-read-error.json > remo-read-error.json
 ```
 
 ## 公式資料

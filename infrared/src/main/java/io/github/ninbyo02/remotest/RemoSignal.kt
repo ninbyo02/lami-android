@@ -12,13 +12,19 @@ class RemoSignalParseException(
     val kind: RemoSignalParseError,
     val field: String? = null,
     cause: Throwable? = null,
+    val observedFrequencyKhz: Int? = null,
 ) : IllegalArgumentException(message, cause)
 
 /** A raw Nature Remo signal. Frequencies are in kHz; each data item is in microseconds. */
 data class RemoSignal(val format: String, val freq: Int, val data: List<Int>) {
     init {
         if (format != "us") invalidField("format", "受信データの単位（format）が対応する us 形式ではありません。")
-        if (freq !in 30..80) invalidField("freq", "受信データの周波数（freq）は $freq kHz で、対応範囲の 30〜80 kHz ではありません。")
+        if (freq !in 30..80) throw RemoSignalParseException(
+            "受信データの周波数（freq）は $freq kHz で、対応範囲の 30〜80 kHz ではありません。",
+            RemoSignalParseError.INVALID_FIELD,
+            "freq",
+            observedFrequencyKhz = freq,
+        )
         if (data.isEmpty()) invalidField("data", "受信データに赤外線の時間区間がありません（data が空です）。")
         val negativeIndex = data.indexOfFirst { it < 0 }
         if (negativeIndex >= 0) invalidField("data[$negativeIndex]", "受信データの時間区間に負の値が含まれています。")
@@ -60,8 +66,7 @@ data class RemoSignal(val format: String, val freq: Int, val data: List<Int>) {
                 })
             } catch (error: JSONException) {
                 throw RemoSignalParseException(
-                    "Remo の応答を JSON として読み取れませんでした。" +
-                        "詳細: ${error.message.orEmpty().take(220)}",
+                    "Remo の応答を JSON として読み取れませんでした。",
                     RemoSignalParseError.MALFORMED_JSON,
                     cause = error,
                 )
