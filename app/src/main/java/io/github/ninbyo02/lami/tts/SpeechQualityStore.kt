@@ -4,12 +4,16 @@ import android.content.Context
 import android.util.AtomicFile
 import com.google.gson.Gson
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
@@ -24,18 +28,25 @@ internal class SpeechQualityStateReadException : IllegalStateException(MESSAGE) 
 
 /** Separate, bounded, private state. File locks cover commits, never synthesis/recognition. */
 internal class SpeechQualityStore(val directory: File) {
-    private val stateFile = AtomicFile(directory.resolve("state.json"))
+    private val stateFile = directory.resolve("state.json")
     private val stateBackup = directory.resolve("state.json.bak")
+    private val pendingState = directory.resolve("state.json.new")
     val audioDirectory = directory.resolve("audio")
     private val gson = Gson()
     private val localLock = locks.getOrPut(directory.canonicalPath) { Any() }
 
-    private fun readLocked(): SpeechQualityState {
+    private data class StoredState(
+        val state: SpeechQualityState,
+        val audioReferences: Set<String> = emptySet(),
+        val usesLegacyBackup: Boolean = false,
+    )
+
+    private fun readLocked(): StoredState {
         return readStorage {
             // A legacy backup is authoritative, but inspecting it must not replace the
             // base file until the backup has been read and validated.
-            val bytes = readStateFile(stateBackup) ?: readStateFile(stateFile.baseFile)
-                ?: return@readStorage SpeechQualityState()
+            val backup = readStateFile(stateBackup)
+            val bytes = backup ?: readStateFile(stateFile) ?: return@readStorage StoredState(SpeechQualityState())
             var state = gson.fromJson(bytes.decodeToString(throwOnInvalidSequence = true), SpeechQualityState::class.java)
             check(state.version in 1..2 && state.rules.size <= SpeechQualityPolicy.MAX_RULES && state.tasks.size <= SpeechQualityPolicy.MAX_TASKS)
             if (state.version == 1) {
@@ -46,6 +57,8 @@ internal class SpeechQualityStore(val directory: File) {
             check(state.events.size <= 64 && state.seen.size <= 512)
             check(state.tasks.all { it.id.matches(Regex("[a-f0-9]{64}")) && it.source.length <= 256 &&
                 it.nativeText.length <= 256 && (it.pcm == null || it.pcm == "${it.id}.pcm") && it.steps in 5..10 })
+            // Repairs below are only in memory until the next state commit.
+            val audioReferences = audioReferences(state)
             check(state.rules.all { it.source.length in 1..80 && it.profile.nativeText.length in 1..96 &&
                 (it.scopeSources == null || it.scopeSources.size in 1..6 && it.scopeSources.all { source -> source.length in 1..256 }) &&
                 it.profile.steps in listOf(5, 7) && it.origin in listOf("auto", "user") && it.aliases.size <= 8 && it.nativeAliases.size <= 8 })
@@ -85,7 +98,7 @@ internal class SpeechQualityStore(val directory: File) {
                     lastError = "登録語の検査情報をリセットしました。保存した単語・読みと、発話の記録は保持しています。")
                 state.tasks.removeAll { it.userRuleId != null }
             }
-            state
+            StoredState(state, audioReferences, usesLegacyBackup = backup != null)
         }
     }
 
@@ -124,10 +137,15 @@ internal class SpeechQualityStore(val directory: File) {
         failure.disabledState()
     }
 
-    fun readRequired(): SpeechQualityState = locked { readLocked() }
+    fun readRequired(): SpeechQualityState = locked {
+        val stored = readLocked()
+        removeUnreferencedAudio(stored.audioReferences)
+        stored.state
+    }
 
     fun readWithRetention(now: Long = System.currentTimeMillis()): SpeechQualityState = locked {
-        val state = readLocked()
+        val stored = readLocked()
+        val state = stored.state
         val expiredTask = state.tasks.any {
             SpeechQualityPolicy.textExpired(it, now) || audioExpired(it, now) && it.leaseUntil <= now
         }
@@ -137,13 +155,15 @@ internal class SpeechQualityStore(val directory: File) {
         }
         if (expiredTask || expiredEvidence) {
             prune(state, now)
-            writeLocked(state)
+            commitLocked(stored)
+        } else {
+            removeUnreferencedAudio(stored.audioReferences)
         }
         state
     }
 
     fun writeStudyReport(): File = locked {
-        val bytes = readLocked().study.report().toString(2).toByteArray()
+        val bytes = readLocked().state.study.report().toString(2).toByteArray()
         val file = AtomicFile(directory.resolve("measurement-summary.json"))
         val output = file.startWrite()
         try { output.write(bytes); file.finishWrite(output) }
@@ -229,22 +249,53 @@ internal class SpeechQualityStore(val directory: File) {
     }
 
     fun <T> update(block: (SpeechQualityState) -> T): T = locked {
-        val state = readLocked()
-        val result = block(state)
-        writeLocked(state)
+        val stored = readLocked()
+        val result = block(stored.state)
+        commitLocked(stored)
         result
     }
 
-    private fun writeLocked(state: SpeechQualityState) {
-        val output = stateFile.startWrite()
-        try {
-            val bytes = gson.toJson(state).toByteArray()
-            check(bytes.size <= SpeechQualityPolicy.MAX_STATE_BYTES)
-            output.write(bytes)
-            stateFile.finishWrite(output)
-        } catch (failure: Throwable) {
-            stateFile.failWrite(output); throw failure
+    private fun commitLocked(stored: StoredState) {
+        val bytes = gson.toJson(stored.state).toByteArray()
+        check(bytes.size <= SpeechQualityPolicy.MAX_STATE_BYTES)
+        val pending = pendingState.toPath()
+        FileChannel.open(pending, StandardOpenOption.WRITE, StandardOpenOption.CREATE,
+            StandardOpenOption.TRUNCATE_EXISTING, LinkOption.NOFOLLOW_LINKS).use { channel ->
+            val buffer = ByteBuffer.wrap(bytes)
+            while (buffer.hasRemaining()) channel.write(buffer)
+            channel.force(true)
         }
+        val target = stateFile.toPath()
+        if (stored.usesLegacyBackup) Files.move(stateBackup.toPath(), target, ATOMIC_MOVE)
+        Files.move(pending, target, ATOMIC_MOVE)
+        removeUnreferencedAudio(audioReferences(stored.state))
+    }
+
+    private fun audioReferences(state: SpeechQualityState): Set<String> = buildSet {
+        state.tasks.mapNotNullTo(this) { it.pcm }
+        // Gson may load incomplete evidence that readLocked will discard.
+        val evidence: List<SpeechQualityEvidence?> = state.evidence
+        evidence.mapNotNullTo(this) { it?.task?.pcm }
+    }
+
+    private fun removeUnreferencedAudio(references: Set<String>) {
+        val obsolete = audioDirectory.listFiles().orEmpty().filter { file ->
+            when {
+                file.name.endsWith(".pcm.new") -> true
+                file.name.endsWith(".pcm.bak") -> file.name.removeSuffix(".bak") !in references
+                file.extension == "pcm" -> file.name !in references
+                else -> false
+            }
+        }
+        if (obsolete.isEmpty()) return
+        // Persist the state rename before any unlink, including after reopening mid-commit.
+        try {
+            FileChannel.open(directory.toPath(), StandardOpenOption.READ).use { it.force(true) }
+        } catch (_: IOException) {
+            return
+        }
+        // The directory itself records unfinished cleanup. Failed removals will be retried.
+        obsolete.forEach(File::delete)
     }
 
     fun <T> updateIfReadable(block: (SpeechQualityState) -> T): T? = try {
@@ -674,31 +725,25 @@ internal class SpeechQualityStore(val directory: File) {
         while (state.seen.size > 512) state.seen.remove(state.seen.minBy { it.value }.key)
         trimEvidence(state, now)
         trimReadingContexts(state)
-        val retained = (state.tasks.mapNotNull { it.pcm } + state.evidence.mapNotNull { it.task.pcm }).toSet()
-        for (name in retained) {
-            val file = audioDirectory.resolve(name)
-            if (!file.exists() && File(file.path + ".bak").exists()) runCatching { AtomicFile(file).openRead().close() }
-        }
-        audioDirectory.listFiles().orEmpty().filter {
-            it.name.endsWith(".pcm.new") || it.name.endsWith(".pcm.bak") || it.extension == "pcm" && it.name !in retained
-        }.forEach(File::delete)
-        var bytes = audioDirectory.listFiles().orEmpty().sumOf(File::length)
-        val recordings = (state.tasks + state.evidence.map { it.task }).distinctBy { it.id }.sortedBy { it.createdAt }
-        for (task in recordings) {
-            val name = task.pcm ?: continue
+        val recordings = (state.tasks + state.evidence.map { it.task }).mapNotNull { task ->
+            val name = task.pcm ?: return@mapNotNull null
+            val backup = audioDirectory.resolve("$name.bak")
+            task to if (backup.isFile) backup else audioDirectory.resolve(name)
+        }.distinctBy { (task, _) -> task.pcm }.sortedBy { (task, _) -> task.createdAt }
+        var bytes = recordings.sumOf { (_, file) -> file.length() }
+        for ((task, file) in recordings) {
             if (state.tasks.any { it.id == task.id && it.leaseUntil > now }) continue
-            val file = audioDirectory.resolve(name)
             val expired = audioExpired(task, now)
             if (!expired && bytes <= SpeechQualityPolicy.MAX_AUDIO_BYTES && file.isFile) continue
-            bytes -= file.length(); file.delete()
+            bytes -= file.length()
             val why = if (expired) "expired" else "storage"
-            for (index in state.tasks.indices) if (state.tasks[index].id == task.id) {
+            for (index in state.tasks.indices) if (state.tasks[index].pcm == task.pcm) {
                 val old = state.tasks[index]
                 state.tasks[index] = old.copy(pcm = null, audioUnavailable = why,
                     captureId = old.captureId ?: "legacy:${old.id}")
                 if (old.evidenceId == null && old.confirmed && old.audioUnavailable == null) state.audioUnavailable++
             }
-            for (index in state.evidence.indices) if (state.evidence[index].id == task.id) {
+            for (index in state.evidence.indices) if (state.evidence[index].task.pcm == task.pcm) {
                 val old = state.evidence[index]
                 state.evidence[index] = old.copy(task = old.task.copy(pcm = null, audioUnavailable = why))
             }
@@ -764,7 +809,6 @@ internal class SpeechQualityStore(val directory: File) {
         }
         state.tasks.remove(current)
         rememberEvidence(state, current, task, result, reason)
-        if (state.evidence.none { it.task.pcm == task.pcm }) task.pcm?.let { audioDirectory.resolve(it).delete() }
         state.seen[speechQualityHash(task.source)] = System.currentTimeMillis()
         when (result) {
             "verified" -> if (task.evidenceId == null) {
@@ -812,13 +856,11 @@ internal class SpeechQualityStore(val directory: File) {
     fun clearAudio() = update { state ->
         for (index in state.evidence.indices) {
             val old = state.evidence[index]
-            old.task.pcm?.let { audioDirectory.resolve(it).delete() }
             state.evidence[index] = old.copy(task = old.task.copy(pcm = null, audioUnavailable = "deleted"))
         }
         for (index in state.tasks.indices) {
             val task = state.tasks[index]
             if (task.pcm == null) continue
-            audioDirectory.resolve(task.pcm).delete()
             state.tasks[index] = task.copy(pcm = null, audioUnavailable = "deleted", captureId = task.captureId ?: "legacy:${task.id}")
             if (task.confirmed && task.audioUnavailable == null) state.audioUnavailable++
         }
