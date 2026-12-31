@@ -119,6 +119,7 @@ class LamiQwenVoiceQualityInstrumentedTest {
                 assertNull(model.unavailableReason, model.unavailableReason)
                 val active = model.open()
                 session = active
+                (active as? LamiQwenRealtimeDiagnostics)?.setAttemptDiagnosticsEnabled(true)
                 val preparation = SystemClock.elapsedRealtimeNanos()
                 withTimeout(180_000L) { active.prewarm() }
                 report.put("prewarm_ms", elapsed(preparation))
