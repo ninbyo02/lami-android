@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
-import android.util.AtomicFile
 import android.view.View
 import android.view.ViewGroup
 import android.view.inspector.WindowInspector
@@ -144,6 +143,9 @@ class InfraredReceiveWaitInstrumentedTest {
                         assertTrue("詳細画面に HTTP 404 がありません。$popupTexts", popupTexts.any {
                             it.replace(" ", "").contains("HTTP404")
                         })
+                        assertFalse(popupTexts.any {
+                            it.contains("not a Remo endpoint") || it.contains(server.host) || it.contains(server.marker)
+                        })
                         WindowInspector.getGlobalWindowViews().flatMap(::views).filterIsInstance<Button>()
                             .singleOrNull { it.text.toString() == "閉じる" }?.performClick()
                     }
@@ -163,7 +165,7 @@ class InfraredReceiveWaitInstrumentedTest {
             Response(200, signal.toJson(), validGate),
         )).use { server ->
             withFixture(server) { activity, store, fixture ->
-                val parserHistory = File(instrumentation.targetContext.filesDir, "remo-last-read-error.json")
+                val parserHistory = File(instrumentation.targetContext.cacheDir, RemoDiagnostics.READ_ERROR_FILE)
                 val previousParserHistory = parserHistory.takeIf { it.isFile }?.readBytes()
                 onMain { click(activity, LEARN) }
                 repeat(2) { assertLearningRequest(requireNotNull(server.requests.poll(5, TimeUnit.SECONDS))) }
@@ -173,9 +175,9 @@ class InfraredReceiveWaitInstrumentedTest {
                 validGate.countDown()
                 waitUntil("未完了データの後に追加操作なしで取得できません。") { onMain { button(activity, SAVE).isEnabled } }
                 assertNull("取得後もGETを繰り返しています。", server.requests.poll(250, TimeUnit.MILLISECONDS))
-                val latest = JSONObject(File(instrumentation.targetContext.filesDir, RemoDiagnostics.RECEIVE_ATTEMPT_FILE).readText())
+                val latest = JSONObject(File(instrumentation.targetContext.cacheDir, RemoDiagnostics.RECEIVE_ATTEMPT_FILE).readText())
                 assertEquals("success", latest.getString("outcome"))
-                assertEquals("http://${server.host}/messages", latest.getString("endpoint"))
+                assertFalse(latest.has("endpoint"))
                 assertEquals(200, latest.getInt("http_status"))
                 assertFalse(latest.getBoolean("new_button_press_verified"))
                 assertArrayEquals("復旧した未完了応答が前の解析エラー履歴を上書きしました。", previousParserHistory,
@@ -196,10 +198,11 @@ class InfraredReceiveWaitInstrumentedTest {
                 }
                 onMain { assertFalse(button(activity, SAVE).isEnabled); assertTrue(button(activity, DETAILS).isEnabled) }
                 assertNull("別の不正JSONを自動で取得し直しました。", server.requests.poll(750, TimeUnit.MILLISECONDS))
-                val latest = JSONObject(File(instrumentation.targetContext.filesDir, RemoDiagnostics.RECEIVE_ATTEMPT_FILE).readText())
+                val latest = JSONObject(File(instrumentation.targetContext.cacheDir, RemoDiagnostics.RECEIVE_ATTEMPT_FILE).readText())
                 assertEquals("failure", latest.getString("outcome"))
                 assertEquals("INVALID_RESPONSE", latest.getString("error_kind"))
-                assertEquals(malformed, latest.getString("body"))
+                assertEquals("MALFORMED_JSON", latest.getString("parser_kind"))
+                assertFalse(latest.has("body"))
                 assertTrue(store.load().single { it.id == fixture.id }.actions.isEmpty())
                 server.assertHealthy()
             }
@@ -216,7 +219,7 @@ class InfraredReceiveWaitInstrumentedTest {
             Response(200, signal.toJson(), lateGate, allowDisconnect = true),
         )).use { server ->
             withFixture(server) { activity, store, fixture ->
-                val parserHistory = File(instrumentation.targetContext.filesDir, "remo-last-read-error.json")
+                val parserHistory = File(instrumentation.targetContext.cacheDir, RemoDiagnostics.READ_ERROR_FILE)
                 val previousParserHistory = parserHistory.takeIf { it.isFile }?.readBytes()
                 onMain { click(activity, LEARN) }
                 assertLearningRequest(requireNotNull(server.requests.poll(5, TimeUnit.SECONDS)))
@@ -227,7 +230,7 @@ class InfraredReceiveWaitInstrumentedTest {
                 }
                 validGate.countDown()
                 waitUntil("タイムアウト後に追加操作なしで信号を取得できません。") { onMain { button(activity, SAVE).isEnabled } }
-                val latestFile = File(instrumentation.targetContext.filesDir, RemoDiagnostics.RECEIVE_ATTEMPT_FILE)
+                val latestFile = File(instrumentation.targetContext.cacheDir, RemoDiagnostics.RECEIVE_ATTEMPT_FILE)
                 assertEquals("success", JSONObject(latestFile.readText()).getString("outcome"))
                 assertNull(server.requests.poll(200, TimeUnit.MILLISECONDS))
                 assertEquals(0, requireNotNull(server.responsesCompleted.poll(2, TimeUnit.SECONDS)))
@@ -242,7 +245,7 @@ class InfraredReceiveWaitInstrumentedTest {
                 val cancelled = JSONObject(cancelledBytes.toString(Charsets.UTF_8))
                 assertEquals("cancelled", cancelled.getString("outcome"))
                 assertEquals("CANCELLED", cancelled.getString("error_kind"))
-                assertEquals("http://${server.host}/messages", cancelled.getString("endpoint"))
+                assertFalse(cancelled.has("endpoint"))
                 lateGate.countDown()
                 assertEquals(2, requireNotNull(server.responsesCompleted.poll(5, TimeUnit.SECONDS)))
                 SystemClock.sleep(250)
@@ -270,11 +273,7 @@ class InfraredReceiveWaitInstrumentedTest {
         val hadSelection = preferences.contains("selected_device_id")
         val originalSelection = preferences.getString("selected_device_id", null)
         val fixture = IrRemoteDevice(UUID.randomUUID().toString(), "受信待ちテスト ${UUID.randomUUID()}", "照明")
-        val diagnosticSnapshots = listOf("remo-last-http-response.json", "remo-last-read-error.json",
-            RemoDiagnostics.RECEIVE_ATTEMPT_FILE).associate { name ->
-            val file = File(target.filesDir, name)
-            file to file.takeIf { it.isFile }?.readBytes()
-        }
+        val diagnostics = ReceiveDiagnosticSnapshot(target)
         var activity: InfraredRemotesActivity? = null
         var primaryFailure: Throwable? = null
         try {
@@ -326,27 +325,7 @@ class InfraredReceiveWaitInstrumentedTest {
                     }
                     check(editor.commit()) { "テスト用の接続先・機器選択を復元できませんでした。" }
                 },
-                {
-                    diagnosticSnapshots.forEach { (file, original) ->
-                        // A cancelled/transport-only attempt has no Server header but retains its endpoint.
-                        val recorded = file.takeIf { it.isFile }?.let { JSONObject(it.readText()) }
-                        if (recorded != null && (recorded.optString("server") == server.marker ||
-                                recorded.optString("endpoint") == "http://${server.host}/messages")) {
-                            val atomic = AtomicFile(file)
-                            if (original == null) atomic.delete()
-                            else {
-                                val output = atomic.startWrite()
-                                try {
-                                    output.write(original)
-                                    atomic.finishWrite(output)
-                                } catch (error: Throwable) {
-                                    atomic.failWrite(output)
-                                    throw error
-                                }
-                            }
-                        }
-                    }
-                },
+                diagnostics::restore,
             )
             var cleanupFailure: Throwable? = null
             cleanup.forEach { action ->
