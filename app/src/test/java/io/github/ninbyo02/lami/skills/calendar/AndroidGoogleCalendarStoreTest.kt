@@ -13,6 +13,7 @@ import android.provider.CalendarContract
 import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
 import android.provider.CalendarContract.Instances
+import io.github.ninbyo02.lami.ui.screens.home.calendarSavedMessage
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -33,7 +34,7 @@ class AndroidGoogleCalendarStoreTest {
     private val app get() = RuntimeEnvironment.getApplication()
     private lateinit var provider: CalendarTestProvider
     private lateinit var store: AndroidGoogleCalendarStore
-    private val syncRequests = mutableListOf<Triple<Account?, String, Bundle>>()
+    private val syncRequests = mutableListOf<Triple<Account, String, Bundle>>()
     private val event = CalendarEvent("診察", Instant.parse("2026-12-19T00:30:00Z").toEpochMilli(),
         Instant.parse("2026-12-19T01:30:00Z").toEpochMilli(), "Asia/Tokyo", "サンプル医院", "受付: 19階")
     private val query = CalendarQuery(LocalDate.parse("2026-12-19"), LocalDate.parse("2026-12-20"), ZoneId.of("Asia/Tokyo"))
@@ -75,15 +76,54 @@ class AndroidGoogleCalendarStoreTest {
         assertEquals(3, provider.inserts)
     }
 
-    @Test fun verifiedSavesAndRetriesRefreshObserversAndRequestAnImmediateSyncOnlyForTheirAccount() = runBlocking {
-        val saved = store.save(1, event)
-        val retry = store.save(1, event)
+    @Test fun memoAndTimeZoneDistinguishEventsAndOnlyExactRetriesReportAlreadyRegistered() = runBlocking {
+        val events = listOf(
+            event,
+            event.copy(description = "受付: 20階\nDoctor's note"),
+            event.copy(timeZone = "UTC"),
+        )
+        val saved = events.map { store.save(1, it) }
+
+        assertEquals(3, saved.map { it.uri }.distinct().size)
+        for ((expected, receipt) in events.zip(saved)) {
+            assertEquals(expected, receipt.event)
+            assertFalse(receipt.alreadyExists)
+            assertTrue(calendarSavedMessage(receipt).startsWith("端末のGoogleカレンダーに予定を保存しました。"))
+
+            val retry = store.save(1, expected)
+            assertEquals(expected, retry.event)
+            assertEquals(receipt.uri, retry.uri)
+            assertTrue(retry.alreadyExists)
+            assertTrue(calendarSavedMessage(retry).startsWith("同じ予定が保存先のGoogleカレンダーに登録されています。"))
+        }
+        assertEquals(3, provider.inserts)
+    }
+
+    @Test fun emptyMemoAndLocationMatchOlderRowsStoredAsNull() = runBlocking {
+        val withoutDetails = event.copy(description = "", location = "")
+        val saved = store.save(1, withoutDetails)
+        provider.db.execSQL("UPDATE events SET ${Events.DESCRIPTION}=NULL, ${Events.EVENT_LOCATION}=NULL")
+
+        val retry = store.save(1, withoutDetails)
+        assertTrue(retry.alreadyExists)
+        assertEquals(saved.uri, retry.uri)
+        assertEquals(withoutDetails, retry.event)
+        assertEquals(1, provider.inserts)
+    }
+
+    @Test fun verifiedSavesAndRetriesRefreshObserversAndSyncOnlyTheSelectedVisibleAccount() = runBlocking {
+        val selected = Account("user2@example.invalid", "com.google")
+        shadowOf(AccountManager.get(app)).addAccount(selected)
+        provider.addCalendar(2, "com.google", Calendars.CAL_ACCESS_OWNER, 1)
+
+        val saved = store.save(2, event)
+        val retry = store.save(2, event)
         assertTrue(saved.syncRequested)
         assertTrue(retry.syncRequested)
         assertEquals(1, provider.inserts)
         assertEquals(2, syncRequests.size)
         syncRequests.forEach { (account, authority, extras) ->
-            assertEquals(Account("user1@example.invalid", "com.google"), account)
+            assertEquals(selected, account)
             assertEquals(CalendarContract.AUTHORITY, authority)
             assertTrue(extras.getBoolean(android.content.ContentResolver.SYNC_EXTRAS_MANUAL))
             assertTrue(extras.getBoolean(android.content.ContentResolver.SYNC_EXTRAS_EXPEDITED))
@@ -104,14 +144,20 @@ class AndroidGoogleCalendarStoreTest {
         assertEquals(1, provider.inserts)
     }
 
-    @Test fun anAccountNotSharedWithLamiUsesCalendarWideSyncInsteadOfASilentlyIgnoredAccountRequest() = runBlocking {
-        provider.db.execSQL("UPDATE calendars SET ${Calendars.ACCOUNT_NAME}=? WHERE _id=1", arrayOf("hidden@example.invalid"))
-        val saved = store.save(1, event)
-        assertTrue(saved.syncRequested)
-        val (account, authority, extras) = syncRequests.single()
-        assertNull(account)
-        assertEquals(CalendarContract.AUTHORITY, authority)
-        assertTrue(extras.getBoolean(android.content.ContentResolver.SYNC_EXTRAS_MANUAL))
+    @Test fun aHiddenAccountStillSavesAndRefreshesWithoutSyncingAnyAccount() = runBlocking {
+        provider.addCalendar(2, "com.google", Calendars.CAL_ACCESS_OWNER, 1)
+
+        val saved = store.save(2, event)
+        assertEquals(event, saved.event)
+        assertFalse(saved.syncRequested)
+        val notified = shadowOf(app.contentResolver).notifiedUris.map { it.uri }.toSet()
+        assertTrue(notified.containsAll(listOf(CalendarContract.CONTENT_URI, Events.CONTENT_URI, Instances.CONTENT_URI, saved.uri)))
+
+        val retry = store.save(2, event)
+        assertTrue(retry.alreadyExists)
+        assertEquals(saved.uri, retry.uri)
+        assertFalse(retry.syncRequested)
+        assertTrue(syncRequests.isEmpty())
         assertEquals(1, provider.inserts)
     }
 

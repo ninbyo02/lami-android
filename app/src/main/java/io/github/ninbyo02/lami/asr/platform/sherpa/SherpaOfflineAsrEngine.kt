@@ -57,11 +57,20 @@ internal class SherpaOfflineAsrEngine : AsrEngine {
         activeModelId: String,
         activeModelVersion: String,
     ) = SherpaOfflineAsrSession(
-        recognizer = activeRecognizer,
         modelId = activeModelId,
         modelVersion = activeModelVersion,
         pcm = pcmBuffer.acquire(),
         releasePcm = pcmBuffer::release,
+        transcribe = { samples ->
+            val stream = activeRecognizer.createStream()
+            try {
+                stream.acceptWaveform(samples, SAMPLE_RATE_HZ)
+                activeRecognizer.decode(stream)
+                activeRecognizer.getResult(stream).text
+            } finally {
+                stream.release()
+            }
+        },
     )
 
     override fun close() {
@@ -101,12 +110,13 @@ internal class SherpaOfflineAsrEngine : AsrEngine {
     }
 }
 
-private class SherpaOfflineAsrSession(
-    private val recognizer: OfflineRecognizer,
+internal class SherpaOfflineAsrSession(
     private val modelId: String,
     private val modelVersion: String,
     private val pcm: ShortArray,
     private val releasePcm: (ShortArray) -> Unit,
+    private val transcribe: (FloatArray) -> String,
+    private val elapsedRealtime: () -> Long = SystemClock::elapsedRealtime,
 ) : AsrSession {
     private var sampleCount = 0
     private var startedAtMillis: Long? = null
@@ -121,7 +131,7 @@ private class SherpaOfflineAsrSession(
         check(sampleCount + frame.sampleCount <= MAX_SAMPLES) {
             "offline ASR utterance exceeds hard limit"
         }
-        if (startedAtMillis == null) startedAtMillis = SystemClock.elapsedRealtime()
+        if (startedAtMillis == null) startedAtMillis = elapsedRealtime()
         val samples = frame.copySamples()
         try {
             samples.copyInto(pcm, destinationOffset = sampleCount)
@@ -137,20 +147,16 @@ private class SherpaOfflineAsrSession(
         check(sampleCount > 0) { "offline ASR session has no speech" }
         terminal = true
         val acceptedSampleCount = sampleCount
-        val samples = FloatArray(acceptedSampleCount)
-        for (index in 0 until acceptedSampleCount) {
-            samples[index] = pcm[index] / PCM_SCALE
+        val samples = try {
+            FloatArray(acceptedSampleCount) { index -> pcm[index] / PCM_SCALE }
+        } finally {
+            zeroizePcm()
         }
-        zeroizePcm()
 
-        val stream = recognizer.createStream()
         val text = try {
-            stream.acceptWaveform(samples, SAMPLE_RATE_HZ)
-            recognizer.decode(stream)
-            recognizer.getResult(stream).text.trim()
+            transcribe(samples).trim()
         } finally {
             samples.fill(0.0f)
-            stream.release()
         }
         check(text.isNotBlank()) { "offline ASR produced an empty transcript" }
         val started = checkNotNull(startedAtMillis)
