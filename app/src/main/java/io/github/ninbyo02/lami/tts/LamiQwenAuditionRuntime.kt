@@ -35,7 +35,6 @@ import org.pytorch.executorch.Tensor
 private const val WIDTH = 1024
 private const val CODEBOOK_SIZE = 2048
 private const val CODE_GROUPS = 16
-private const val CODEC_EOS = 2150
 private const val REALTIME_MAX_CODEC_FRAMES = 128
 private class QwenCodecFrameLimitException : IllegalStateException("Qwen3-TTS が区間のフレーム上限に達しました")
 private const val FIRST_STREAM_FRAMES = 8
@@ -199,7 +198,7 @@ internal class LamiQwenAuditionRuntime private constructor(
         1, bundle.manifest, deltaOutputs = usesDeltaPredictor, batchStart = usesBatchedPredictor,
     )
     private val codecAllowed = (0 until CODEBOOK_SIZE).toSet()
-    private val codecWithEos = codecAllowed + CODEC_EOS
+    private val codecWithEos = codecAllowed + QWEN_CODEC_EOS
     private var gpuWaveformUnavailable = false
     private var statefulWaveform: LamiQwenStreamingWaveform? = null
     private var statefulWaveformUnavailable = false
@@ -1094,11 +1093,10 @@ internal class LamiQwenAuditionRuntime private constructor(
         val frames = mutableListOf<LongArray>()
         val sampler = LamiVoiceCodecSampler()
         val seen = mutableSetOf<Int>()
-        val limit = LamiQwenBundleContract.MAIN_CAPACITY - prepared.prefill.size
         var completedCodes: LongArray? = null
     }
 
-    private class PairFrame(val lane: PairLane, token: Int, val first: FloatArray) {
+    private class PairFrame(val lane: PairLane, token: Int, val first: FloatArray, val position: Int) {
         val codes = LongArray(CODE_GROUPS).apply { this[0] = token.toLong() }
         val sum = first.copyOf()
     }
@@ -1136,25 +1134,28 @@ internal class LamiQwenAuditionRuntime private constructor(
 
         var pairedFrames = 0
         var singleFrames = 0
-        while (lanes.any { it.completedCodes == null }) {
-            val pending = mutableListOf<PairFrame>()
-            for (lane in lanes) {
-                if (lane.completedCodes != null) continue
-                checkActive()
-                check(lane.frames.size < lane.limit) { "Qwen3-TTS が区間内で音声合成を完了できませんでした" }
-                val allowed = if (lane.frames.size >= 2) codecWithEos else codecAllowed
-                val token = lane.sampler.choose(head.logits(lane.hidden), allowed, lane.seen)
-                if (token == CODEC_EOS) {
-                    val codes = packCodes(lane.frames)
-                    lane.completedCodes = codes
-                    trace?.mark(if (lane.index == 0) "qwen_codec_eos" else "qwen_second_codec_eos")
-                    onEos?.invoke(lane.index, lane.frames, codes)
-                } else {
-                    lane.seen += token
-                    pending += PairFrame(lane, token, embedding.row(token))
-                }
+        generateQwenCodecFrames(
+            budgets = lanes.map { QwenCodecFrameBudget(it.prepared.prefill.size, LamiQwenBundleContract.MAIN_CAPACITY) },
+            checkActive = checkActive,
+            sampleToken = { index, frame ->
+                val lane = lanes[index]
+                val allowed = if (frame >= 2) codecWithEos else codecAllowed
+                lane.sampler.choose(head.logits(lane.hidden), allowed, lane.seen)
+            },
+            onEos = { index ->
+                val lane = lanes[index]
+                val codes = packCodes(lane.frames)
+                lane.completedCodes = codes
+                trace?.mark(if (index == 0) "qwen_codec_eos" else "qwen_second_codec_eos")
+                onEos?.invoke(index, lane.frames, codes)
+            },
+            onFrameLimit = { error("Qwen3-TTS が区間内で音声合成を完了できませんでした") },
+        ) { requests ->
+            val pending = requests.map { (index, token, position) ->
+                val lane = lanes[index]
+                lane.seen += token
+                PairFrame(lane, token, embedding.row(token), position)
             }
-            if (pending.isEmpty()) break
             if (pending.size == 2) pairedFrames++ else singleFrames++
             predictPairFrames(pending, paired, checkActive)
             for (frame in pending) {
@@ -1162,11 +1163,8 @@ internal class LamiQwenAuditionRuntime private constructor(
                 lane.frames += frame.codes
                 if (lane.index == 0 && lane.frames.size == 1) trace?.mark("qwen_first_codec_frame")
                 onFrame?.invoke(lane.index, lane.frames)
-                if (lane.frames.size < lane.limit) {
-                    for (column in frame.sum.indices) frame.sum[column] += lane.prepared.pad[column]
-                    val position = lane.prepared.prefill.size + lane.frames.lastIndex
-                    lane.hidden = talkerStep(lane.index, frame.sum, position)
-                }
+                for (column in frame.sum.indices) frame.sum[column] += lane.prepared.pad[column]
+                lane.hidden = talkerStep(lane.index, frame.sum, frame.position)
             }
         }
         checkActive()
@@ -1377,20 +1375,23 @@ internal class LamiQwenAuditionRuntime private constructor(
         val frames = mutableListOf<LongArray>()
         val sampler = LamiVoiceCodecSampler(topK = if (usesRealtime) realtimeSamplerTopK else 50)
         val seen = mutableSetOf<Int>()
-        val limit = if (usesRealtime) minOf(REALTIME_MAX_CODEC_FRAMES, capacity - prepared.prefill.size)
-            else capacity - prepared.prefill.size
-        for (frame in 0 until limit) {
-            checkActive()
-            stageStarted = if (onCodeTiming == null) 0L else System.nanoTime()
-            val allowed = if (frame >= 2) codecWithEos else codecAllowed
-            val mainLogits = head.logits(hidden)
-            if (usesRealtime && frame == 0) {
-                lastAttemptFirstHidden = hidden.copyOf()
-                lastAttemptFirstLogits = mainLogits.copyOf()
-            }
-            val token = sampler.choose(mainLogits, allowed, seen)
-            if (onCodeTiming != null) talkerNanos += System.nanoTime() - stageStarted
-            if (token == CODEC_EOS) {
+        val maxAudioFrames = if (usesRealtime) REALTIME_MAX_CODEC_FRAMES else capacity
+        generateQwenCodecFrames(
+            budgets = listOf(QwenCodecFrameBudget(prepared.prefill.size, capacity, maxAudioFrames)),
+            checkActive = checkActive,
+            sampleToken = { _, frame ->
+                stageStarted = if (onCodeTiming == null) 0L else System.nanoTime()
+                val allowed = if (frame >= 2) codecWithEos else codecAllowed
+                val mainLogits = head.logits(hidden)
+                if (usesRealtime && frame == 0) {
+                    lastAttemptFirstHidden = hidden.copyOf()
+                    lastAttemptFirstLogits = mainLogits.copyOf()
+                }
+                val token = sampler.choose(mainLogits, allowed, seen)
+                if (onCodeTiming != null) talkerNanos += System.nanoTime() - stageStarted
+                token
+            },
+            onEos = {
                 timing?.eosNs = System.nanoTime()
                 trace?.mark("qwen_codec_eos")
                 if (usesRealtime) {
@@ -1401,8 +1402,16 @@ internal class LamiQwenAuditionRuntime private constructor(
                 }
                 onCodeTiming?.invoke(talkerNanos, predictorNanos)
                 onPredictorTiming?.invoke(LamiQwenPredictorTiming(forwardNanos, headNanos, sampleNanos, embeddingNanos))
-                return frames
-            }
+            },
+            onFrameLimit = {
+                if (usesRealtime) {
+                    lastAttemptStatus = "frame_limit"
+                    throw QwenCodecFrameLimitException()
+                }
+                error("Qwen3-TTS が区間内で音声合成を完了できませんでした")
+            },
+        ) { pending ->
+            val (_, token, position) = pending.single()
             seen += token
             val row = LongArray(CODE_GROUPS)
             row[0] = token.toLong()
@@ -1470,7 +1479,7 @@ internal class LamiQwenAuditionRuntime private constructor(
             if (onCodeTiming != null) predictorNanos += System.nanoTime() - stageStarted
             frames += row
             if (usesRealtime) {
-                row.copyInto(lastAttemptCodes, frame * CODE_GROUPS)
+                row.copyInto(lastAttemptCodes, frames.lastIndex * CODE_GROUPS)
                 lastAttemptFrames.set(frames.size)
             }
             if (frames.size == 1) {
@@ -1478,18 +1487,12 @@ internal class LamiQwenAuditionRuntime private constructor(
                 trace?.mark("qwen_first_codec_frame")
             }
             onFrame?.invoke(frames)
-            if (frame < limit - 1) {
-                stageStarted = if (onCodeTiming == null) 0L else System.nanoTime()
-                for (column in sum.indices) sum[column] += prepared.pad[column]
-                hidden = talkerStep(sum, prepared.prefill.size + frame)
-                if (onCodeTiming != null) talkerNanos += System.nanoTime() - stageStarted
-            }
+            stageStarted = if (onCodeTiming == null) 0L else System.nanoTime()
+            for (column in sum.indices) sum[column] += prepared.pad[column]
+            hidden = talkerStep(sum, position)
+            if (onCodeTiming != null) talkerNanos += System.nanoTime() - stageStarted
         }
-        if (usesRealtime) {
-            lastAttemptStatus = "frame_limit"
-            throw QwenCodecFrameLimitException()
-        }
-        error("Qwen3-TTS が区間内で音声合成を完了できませんでした")
+        return frames
     }
 
     fun close() {

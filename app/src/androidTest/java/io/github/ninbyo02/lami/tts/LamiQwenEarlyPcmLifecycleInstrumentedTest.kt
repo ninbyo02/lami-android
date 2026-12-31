@@ -6,6 +6,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -16,6 +17,50 @@ class LamiQwenEarlyPcmLifecycleInstrumentedTest {
     private val config = QwenEarlyPcmConfig()
 
     private enum class Fallback { SILENCE, APPEND_FAILURE, OVERFLOW }
+
+    @Test
+    fun eosAtCodecCapacityFinishesWaveformAndDeliversAllPcm() = runBlocking {
+        withTimeout(15_000) {
+            val prefillSize = 4
+            val frameLimit = 8
+            var hiddenPosition = prefillSize - 1
+            var finishes = 0
+            val output = mutableListOf<FloatArray>()
+            val report = streamQwenEarlyPcm(
+                config = config,
+                checkActive = {},
+                generate = { send ->
+                    generateQwenCodecFrames(
+                        budgets = listOf(QwenCodecFrameBudget(prefillSize, prefillSize + frameLimit)),
+                        checkActive = {},
+                        sampleToken = { _, frame ->
+                            assertEquals(prefillSize + frame - 1, hiddenPosition)
+                            if (frame == frameLimit) QWEN_CODEC_EOS else frame
+                        },
+                        onEos = {},
+                        onFrameLimit = { error("EOS at the last position must finish the segment") },
+                    ) { batch ->
+                        val frame = batch.single()
+                        send(codes(frame.token, 1))
+                        hiddenPosition = frame.position
+                    }
+                    codes(0, frameLimit)
+                },
+                resetDecoder = {},
+                decodeBatch = ::pcm,
+                decodeFull = { error("All PCM should come from the streaming decoder") },
+                emit = { output += it },
+                finishDecoder = { finishes++ },
+                nowNanos = { 0L },
+            )
+
+            assertEquals(1, finishes)
+            assertFalse(report.startedBeforeEos)
+            assertNull(report.fullDecoderOffsetSamples)
+            assertEquals(frameLimit * config.samplesPerFrame, report.emittedSamples)
+            assertArrayEquals(pcm(codes(0, frameLimit)), output.flatMap { it.asIterable() }.toFloatArray(), 0f)
+        }
+    }
 
     @Test
     fun fallbackClosesGpuWaveformWithoutFinishingAndDeliversPcmOnce() = runBlocking {
