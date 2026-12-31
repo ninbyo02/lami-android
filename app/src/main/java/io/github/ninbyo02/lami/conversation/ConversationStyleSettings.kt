@@ -17,9 +17,9 @@ internal data class ConversationStylePreset(
     val name: String,
     val prompt: String,
     val localPrompt: String = "",
+    val persona: PersonaProfile = PersonaProfile(),
 ) {
-    fun instruction(local: Boolean): String =
-        if (local && localPrompt.isNotBlank()) localPrompt.trim() else prompt.trim()
+    fun instruction(local: Boolean): String = ConversationManager.composeStyle(this, local)
 }
 
 internal data class ConversationStyleSelection(val id: String, val custom: ConversationStylePreset? = null) {
@@ -89,10 +89,12 @@ internal data class ConversationStyleSettings(
         presets.forEach { p ->
             require(p.id.matches(Regex("custom:[a-zA-Z0-9-]{1,64}"))) { "プリセットIDが不正です。" }
             require(p.name.isNotBlank() && p.name.length <= 48) { "名前は1〜48文字で指定してください。" }
-            require(p.prompt.isNotBlank() && p.prompt.length <= MAX_REMOTE_STYLE_CHARS) { "プロンプトは1〜4000文字です。" }
-            require(p.localPrompt.length <= MAX_LOCAL_STYLE_CHARS) { "ローカル用は480文字以内です。" }
-            require(p.instruction(true).length <= MAX_LOCAL_STYLE_CHARS) { "長いプロンプトにはローカル用の短縮版（480文字以内）を指定してください。" }
-            require(listOf(p.prompt, p.localPrompt).all { value ->
+            val texts = listOf(p.prompt, p.localPrompt, p.persona.prompt, p.persona.localPrompt)
+            require(p.prompt.length <= MAX_REMOTE_STYLE_CHARS && p.persona.prompt.length <= MAX_REMOTE_STYLE_CHARS &&
+                p.instruction(false).length in 1..MAX_REMOTE_STYLE_CHARS) { "人格と会話スタイルの合計は1〜4000文字です。" }
+            require(p.localPrompt.length <= MAX_LOCAL_STYLE_CHARS && p.persona.localPrompt.length <= MAX_LOCAL_STYLE_CHARS &&
+                p.instruction(true).length in 1..MAX_LOCAL_STYLE_CHARS) { "人格と会話スタイルのローカル合計は1〜480文字です。必要なら短縮版を指定してください。" }
+            require(texts.all { value ->
                 value.none { it.isISOControl() && it !in "\n\r\t" } &&
                     listOf("<|", "<start_of_turn>", "<end_of_turn>", "[INST]", "[/INST]", "<<SYS>>", "<</SYS>>").none { value.contains(it, ignoreCase = true) }
             }) { "モデルのロール区切り記号や制御文字は使用できません。" }
@@ -147,8 +149,10 @@ internal object ConversationStyleCodec {
 
     fun encode(settings: ConversationStyleSettings): String {
         settings.validate()
+        val hasPersona = settings.presets.any { it.persona != PersonaProfile() }
         return JsonObject().apply {
-            addProperty("version", 2)
+            // Leave unmodified v2 configurations portable to older app versions.
+            addProperty("version", if (hasPersona) 3 else 2)
             addProperty("selected", settings.selected)
             add("presets", com.google.gson.JsonArray().apply {
                 settings.presets.forEach { p ->
@@ -157,6 +161,10 @@ internal object ConversationStyleCodec {
                         addProperty("name", p.name)
                         addProperty("prompt", p.prompt)
                         addProperty("localPrompt", p.localPrompt)
+                        if (hasPersona) add("persona", JsonObject().apply {
+                            addProperty("prompt", p.persona.prompt)
+                            addProperty("localPrompt", p.persona.localPrompt)
+                        })
                     })
                 }
             })
@@ -173,9 +181,9 @@ internal object ConversationStyleCodec {
         require(raw.length <= MAX_JSON_CHARS) { "JSONが大きすぎます。" }
         val root = JsonParser.parseString(raw).asJsonObject
         val version = root.get("version")?.toString()
-        require(version == "1" || version == "2") { "未対応の設定形式です。" }
+        require(version in setOf("1", "2", "3")) { "未対応の設定形式です。" }
         val keys = setOf("version", "selected", "presets", "modelOverrides")
-        require(root.keySet() == if (version == "2") keys + "modelLabels" else keys)
+        require(root.keySet() == if (version != "1") keys + "modelLabels" else keys)
         fun string(o: JsonObject, key: String): String {
             val item = o.get(key)
             require(item != null && item.isJsonPrimitive && item.asJsonPrimitive.isString)
@@ -185,12 +193,18 @@ internal object ConversationStyleCodec {
         require(array.size() <= 12)
         val presets = array.map { element ->
             val p = element.asJsonObject
-            require(p.keySet() == setOf("id", "name", "prompt", "localPrompt"))
-            ConversationStylePreset(string(p,"id"), string(p,"name"), string(p,"prompt"), string(p,"localPrompt"))
+            val presetKeys = setOf("id", "name", "prompt", "localPrompt")
+            require(p.keySet() == if (version == "3") presetKeys + "persona" else presetKeys)
+            val persona = if (version == "3") {
+                val profile = p.getAsJsonObject("persona")
+                require(profile.keySet() == setOf("prompt", "localPrompt"))
+                PersonaProfile(string(profile, "prompt"), string(profile, "localPrompt"))
+            } else PersonaProfile()
+            ConversationStylePreset(string(p,"id"), string(p,"name"), string(p,"prompt"), string(p,"localPrompt"), persona)
         }
         val overrides = root.getAsJsonObject("modelOverrides")
         require(overrides.size() <= 24)
-        val labels = if (version == "2") root.getAsJsonObject("modelLabels") else JsonObject()
+        val labels = if (version != "1") root.getAsJsonObject("modelLabels") else JsonObject()
         require(labels.size() <= 24)
         return ConversationStyleSettings(
             selected = string(root, "selected"), presets = presets,

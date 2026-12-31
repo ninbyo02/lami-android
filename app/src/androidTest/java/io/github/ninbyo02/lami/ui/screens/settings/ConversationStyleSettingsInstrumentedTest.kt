@@ -25,6 +25,32 @@ import org.junit.runner.RunWith
 class ConversationStyleSettingsInstrumentedTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun friendlyDraftSeparatesPersonaAndStyleAndPersists() {
+        val context = compose.activity.applicationContext
+        val prefs = SettingsPreferences(context)
+        val original = runBlocking { prefs.conversationStyleFlow.first() }
+        try {
+            runBlocking { prefs.updateConversationStyle { ConversationStyleSettings() } }
+            compose.setContent { MaterialTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) { ConversationStyleSettingsSection(prefs) }
+            } }
+            val add = compose.onNodeWithTag("conversation-style-friendly-add")
+            compose.waitUntil(5_000) { runCatching { add.assertExists() }.isSuccess }
+            add.performScrollTo().performClick()
+            compose.onNodeWithTag("conversation-style-editor-persona").performScrollTo().performTextReplacement("穏やかな性格。")
+            compose.onNodeWithTag("conversation-style-editor-local-persona").performScrollTo().performTextReplacement("穏やか。")
+            compose.onNodeWithTag("conversation-style-editor-save").performClick()
+            compose.waitUntil(5_000) { runBlocking { prefs.conversationStyleFlow.first().presets.size == 1 } }
+            val saved = runBlocking { SettingsPreferences(context).conversationStyleFlow.first() }.resolve().custom!!
+            assertEquals("穏やかな性格。", saved.persona.prompt)
+            assertEquals("穏やか。", saved.persona.localPrompt)
+            assertTrue(saved.instruction(true).startsWith("穏やか。\n\n"))
+            assertTrue(saved.instruction(true).contains(saved.localPrompt))
+        } finally {
+            runBlocking { prefs.updateConversationStyle { original } }
+        }
+    }
+
     @Test fun registeredModelSelectionAndPersistence() {
         val prefs = SettingsPreferences(compose.activity.applicationContext)
         val original = runBlocking { prefs.conversationStyleFlow.first() }

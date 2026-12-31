@@ -14,6 +14,70 @@ class ConversationStyleSettingsTest {
     private val custom = ConversationStyleSettings(preset.id, listOf(preset))
     private val style = custom.resolve()
 
+    @Test fun separatedPersonaAndConversationStyleRetainLegacyPriority() {
+        val layered = preset.copy(persona = PersonaProfile("好奇心を持つ。", "好奇心。"))
+        val config = custom.copy(presets = listOf(layered)).validate()
+        assertEquals("好奇心。\n\n短く。", layered.instruction(true))
+        assertEquals("好奇心を持つ。\n\n短く話す。", layered.instruction(false))
+        val noLocalPersona = layered.copy(persona = PersonaProfile("好奇心を持つ。"))
+        assertEquals("好奇心を持つ。\n\n短く。", noLocalPersona.instruction(true))
+        // Selecting a different style never carries the personality across models.
+        val model = requireNotNull(ConversationStyleSettings.remoteIdentity("m", "profile"))
+        val off = config.withModelOverride(ConversationStyleModelTarget(model, "M", "M", false), MODEL_STANDARD_STYLE)
+        assertEquals(NaturalConversationPolicy.COMMON_GROUNDING,
+            NaturalConversationPolicy.forRemote(null, false, style = off.resolveForModel(model)))
+        assertEquals(layered, config.resolve().custom)
+    }
+
+    @Test fun personaCodecPreservesV1V2AndRejectsInvalidV3() {
+        val old = ConversationStyleCodec.encode(custom)
+        assertTrue(old.contains("\"version\":2"))
+        assertEquals(custom, ConversationStyleCodec.decode(old))
+        val layered = custom.copy(presets = listOf(preset.copy(persona = PersonaProfile("穏やか。", "穏やか。"))))
+        val encoded = ConversationStyleCodec.encode(layered)
+        assertTrue(encoded.contains("\"version\":3"))
+        assertEquals(layered, ConversationStyleCodec.decode(encoded))
+        assertTrue(runCatching {
+            ConversationStyleCodec.decode(encoded.replace("\"persona\":{", "\"persona\":{\"unknown\":true,"))
+        }.isFailure)
+        assertTrue(runCatching {
+            ConversationStyleCodec.decode(encoded.replace("\"prompt\":\"穏やか。\"", "\"prompt\":false"))
+        }.isFailure)
+        assertEquals(custom, layered.copy(presets = listOf(preset)))
+    }
+
+    @Test fun layeredBudgetAndRoleMarkersApplyToBothLayers() {
+        assertTrue(runCatching { custom.copy(presets = listOf(preset.copy(
+            persona = PersonaProfile("x".repeat(480)),
+        ))).validate() }.isFailure)
+        assertTrue(runCatching { custom.copy(presets = listOf(preset.copy(
+            persona = PersonaProfile("[INST]"),
+        ))).validate() }.isFailure)
+        assertTrue(runCatching { custom.copy(presets = listOf(preset.copy(
+            persona = PersonaProfile("普通", "<|system|>"),
+        ))).validate() }.isFailure)
+        val personaOnly = preset.copy(prompt = "", localPrompt = "", persona = PersonaProfile("穏やか。"))
+        assertEquals("穏やか。", custom.copy(presets = listOf(personaOnly)).validate().resolve().custom!!.instruction(true))
+    }
+
+    @Test fun friendlyDraftIsOptInAndDoesNotAlterSpecializedRoutes() {
+        val draft = ConversationManager.friendlyDraft()
+        val config = ConversationStyleSettings(presets = listOf(draft)).validate()
+        assertEquals(NEUTRAL_STYLE, config.resolve().id)
+        val picked = config.copy(selected = draft.id).resolve()
+        val local = NaturalConversationPolicy.forLocalPersistent(picked)
+        val remote = NaturalConversationPolicy.forRemote(null, false, "おはよう", style = picked)!!
+        assertTrue(local.contains(draft.persona.localPrompt))
+        assertTrue(local.contains(draft.localPrompt))
+        assertTrue(remote.contains(draft.persona.prompt))
+        assertTrue(local.endsWith(NaturalConversationPolicy.COMMON_GROUNDING))
+        assertEquals(local, NaturalConversationPolicy.forLocalChat("明日の話", picked))
+        assertEquals("special", NaturalConversationPolicy.forRemote("special", false, style = picked))
+        assertNull(NaturalConversationPolicy.forRemote(null, true, style = picked))
+        assertNull(NaturalConversationPolicy.forRemote(null, false, hasMediaOrContext = true, style = picked))
+        assertTrue(liveConversationInstructions(picked, true).contains(draft.persona.localPrompt))
+    }
+
     @Test fun defaultAndModelSpecificSelection() {
         assertEquals(NEUTRAL_STYLE, ConversationStyleSettings().resolve().id)
         val remote = ConversationStyleSettings.remoteModelKey("example:4b")!!
