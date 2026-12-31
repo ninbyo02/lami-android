@@ -8,11 +8,48 @@ import org.junit.Test
 
 class IntegratedAssistantRequestsTest {
     @Test
+    fun aRequestWithoutASettledDestinationCannotBeClaimed() {
+        val queue = IntegratedAssistantRequestQueue()
+        val request = queue.request(autoSubmit = false)
+
+        assertNull(queue.claim(request.id, null))
+        assertNull(queue.claim(request.id, "chat"))
+        assertEquals(request, queue.state.value.pending)
+        assertNull(queue.state.value.active)
+    }
+
+    @Test
+    fun aRequestWithoutASettledDestinationCannotBeCancelledFromAScreen() {
+        val queue = IntegratedAssistantRequestQueue()
+        val request = queue.request(autoSubmit = false)
+        val pendingState = queue.state.value
+
+        assertFalse(queue.cancelForDestination(request.id, null))
+        assertFalse(queue.cancelForDestination(request.id, "chat"))
+        assertEquals(pendingState, queue.state.value)
+    }
+
+    @Test
+    fun onlyTheSettledDestinationCanCancelAPendingRequest() {
+        val queue = IntegratedAssistantRequestQueue()
+        val request = queue.request(autoSubmit = false)
+        assertTrue(queue.markDestinationReady(request.id, "chat"))
+
+        assertFalse(queue.cancelForDestination(request.id, null))
+        assertFalse(queue.cancelForDestination(request.id, "outgoing"))
+        assertEquals(request, queue.state.value.pending)
+        assertTrue(queue.cancelForDestination(request.id, "chat"))
+        assertNull(queue.claim(request.id, "chat"))
+        assertTrue(queue.state.value.latestRequestCancelled)
+    }
+
+    @Test
     fun onlyTheSettledDestinationCanClaimTheInvocation() {
         val queue = IntegratedAssistantRequestQueue()
         val request = queue.request(autoSubmit = false)
         assertNull(queue.claim(request.id, "outgoing"))
         assertTrue(queue.markDestinationReady(request.id, "chat"))
+        assertNull(queue.claim(request.id, null))
         assertNull(queue.claim(request.id, "outgoing"))
         assertEquals(request, queue.claim(request.id, "chat"))
         assertFalse(queue.markDestinationReady(request.id, "other"))
@@ -33,8 +70,10 @@ class IntegratedAssistantRequestsTest {
         assertFalse(queue.cancelIfInFlight(old.id))
         assertTrue(queue.markDestinationReady(next.id, "new-chat"))
         assertNull(queue.claim(next.id, "old-chat"))
+        assertFalse(queue.cancelForDestination(old.id, "new-chat"))
         assertEquals(next, queue.claim(next.id, "new-chat"))
-        assertTrue(queue.cancel(next.id))
+        assertFalse(queue.cancelForDestination(next.id, "old-chat"))
+        assertTrue(queue.cancelForDestination(next.id, "new-chat"))
         assertNull(queue.state.value.captureDestinationId)
     }
 
@@ -45,8 +84,9 @@ class IntegratedAssistantRequestsTest {
 
         assertTrue(queue.state.value.isBusy)
         assertFalse(queue.state.value.isCapturing)
-        assertEquals(request, queue.claim(request.id))
-        assertNull(queue.claim(request.id))
+        assertTrue(queue.markDestinationReady(request.id, "chat"))
+        assertEquals(request, queue.claim(request.id, "chat"))
+        assertNull(queue.claim(request.id, "chat"))
         assertNull(queue.state.value.pending)
         assertTrue(queue.state.value.isCapturing)
         assertTrue(queue.state.value.active!!.autoSubmit)
@@ -56,7 +96,8 @@ class IntegratedAssistantRequestsTest {
     fun newInvocationInvalidatesOldCaptureWithoutLosingTheNewRequest() {
         val queue = IntegratedAssistantRequestQueue()
         val first = queue.request(autoSubmit = true)
-        queue.claim(first.id)
+        assertTrue(queue.markDestinationReady(first.id, "chat"))
+        assertEquals(first, queue.claim(first.id, "chat"))
         val second = queue.request(autoSubmit = false)
 
         assertTrue(second.id > first.id)
@@ -65,7 +106,8 @@ class IntegratedAssistantRequestsTest {
         assertFalse(queue.finish(first.id))
         assertEquals(second, queue.state.value.pending)
         assertNull(queue.state.value.active)
-        assertFalse(queue.claim(second.id)!!.autoSubmit)
+        assertTrue(queue.markDestinationReady(second.id, "chat"))
+        assertEquals(second, queue.claim(second.id, "chat"))
     }
 
     @Test
@@ -88,7 +130,8 @@ class IntegratedAssistantRequestsTest {
         val request = queue.request(autoSubmit = false)
 
         assertTrue(queue.cancel(request.id))
-        assertNull(queue.claim(request.id))
+        assertFalse(queue.markDestinationReady(request.id, "chat"))
+        assertNull(queue.claim(request.id, "chat"))
         assertFalse(queue.isLatest(request.id))
         assertFalse(queue.state.value.isBusy)
         assertNull(queue.state.value.status)
@@ -98,7 +141,8 @@ class IntegratedAssistantRequestsTest {
     fun completionCanDeliverOnlyOnceAndRetainsLatestInvocationIdentity() {
         val queue = IntegratedAssistantRequestQueue()
         val request = queue.request(autoSubmit = false)
-        queue.claim(request.id)
+        assertTrue(queue.markDestinationReady(request.id, "chat"))
+        assertEquals(request, queue.claim(request.id, "chat"))
 
         assertTrue(queue.finish(request.id))
         assertFalse(queue.finish(request.id))
@@ -114,9 +158,10 @@ class IntegratedAssistantRequestsTest {
         val first = queue.request(autoSubmit = true)
         val second = queue.request(autoSubmit = false)
 
-        assertNull(queue.claim(first.id))
+        assertTrue(queue.markDestinationReady(second.id, "chat"))
+        assertNull(queue.claim(first.id, "chat"))
         assertEquals(second, queue.state.value.pending)
-        assertEquals(second, queue.claim(second.id))
+        assertEquals(second, queue.claim(second.id, "chat"))
     }
 
     @Test
@@ -125,7 +170,7 @@ class IntegratedAssistantRequestsTest {
 
         assertFalse(queue.isLatest(0L))
         assertFalse(queue.finish(0L))
-        assertNull(queue.claim(0L))
+        assertNull(queue.claim(0L, "chat"))
         assertFalse(queue.state.value.isBusy)
     }
 
@@ -133,8 +178,9 @@ class IntegratedAssistantRequestsTest {
     fun manualCancelAfterCaptureFinishesInvalidatesPendingAutoSubmit() {
         val queue = IntegratedAssistantRequestQueue()
         val request = queue.request(autoSubmit = true)
-        queue.claim(request.id)
-        queue.finish(request.id)
+        assertTrue(queue.markDestinationReady(request.id, "chat"))
+        assertEquals(request, queue.claim(request.id, "chat"))
+        assertTrue(queue.finish(request.id))
 
         assertTrue(queue.cancelLatest())
         assertFalse(queue.isLatest(request.id))
@@ -146,10 +192,11 @@ class IntegratedAssistantRequestsTest {
     fun normalCaptureDisposalPreservesCompletedTranscriptOwnership() {
         val queue = IntegratedAssistantRequestQueue()
         val request = queue.request(autoSubmit = true)
-        queue.claim(request.id)
-        queue.finish(request.id)
+        assertTrue(queue.markDestinationReady(request.id, "chat"))
+        assertEquals(request, queue.claim(request.id, "chat"))
+        assertTrue(queue.finish(request.id))
 
-        assertFalse(queue.cancelIfInFlight(request.id))
+        assertFalse(queue.cancelForDestination(request.id, "chat"))
         assertTrue(queue.isLatest(request.id))
         assertFalse(queue.state.value.latestRequestCancelled)
     }
@@ -158,9 +205,10 @@ class IntegratedAssistantRequestsTest {
     fun disposingAnActiveCaptureInvalidatesItsInvocation() {
         val queue = IntegratedAssistantRequestQueue()
         val request = queue.request(autoSubmit = true)
-        queue.claim(request.id)
+        assertTrue(queue.markDestinationReady(request.id, "chat"))
+        assertEquals(request, queue.claim(request.id, "chat"))
 
-        assertTrue(queue.cancelIfInFlight(request.id))
+        assertTrue(queue.cancelForDestination(request.id, "chat"))
         assertFalse(queue.isLatest(request.id))
         assertFalse(queue.state.value.isBusy)
         assertFalse(queue.finish(request.id))
@@ -170,7 +218,8 @@ class IntegratedAssistantRequestsTest {
     fun staleCancellationAndDisposalCannotInvalidateANewerInvocation() {
         val queue = IntegratedAssistantRequestQueue()
         val first = queue.request(autoSubmit = true)
-        queue.claim(first.id)
+        assertTrue(queue.markDestinationReady(first.id, "chat"))
+        assertEquals(first, queue.claim(first.id, "chat"))
         val second = queue.request(autoSubmit = false)
 
         assertFalse(queue.cancel(first.id))
