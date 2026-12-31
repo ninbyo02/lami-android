@@ -10,7 +10,6 @@ import android.os.Debug
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.util.AtomicFile
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -57,7 +56,6 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
-import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -294,7 +292,9 @@ class AcSettingLearningInstrumentedTest {
                 .flatMap(::views).filterIsInstance<TextView>().joinToString("\n") { it.text.toString() }
             assertTrue("実際のHTTP200を表示していません。", popup.replace(" ", "").contains("HTTP200"))
             assertTrue("JSON解析エラーを表示していません。", popup.contains("JSON"))
-            assertTrue("失敗した応答の先頭を表示していません。", popup.contains(malformed))
+            assertFalse("失敗した応答本文が表示されています。", popup.contains(malformed))
+            assertFalse("接続先が表示されています。", popup.contains(f.server.host))
+            assertFalse("Serverヘッダが表示されています。", popup.contains(f.server.marker))
             WindowInspector.getGlobalWindowViews().flatMap(::views).filterIsInstance<Button>()
                 .single { it.text.toString() == "閉じる" && it.isShown }.performClick()
         }
@@ -673,8 +673,7 @@ class AcSettingLearningInstrumentedTest {
         val baseline = irStore.load()
         val hadSelection = preferences.contains(SELECTION_KEY); val selection = preferences.getString(SELECTION_KEY, null)
         val hadHost = preferences.contains("host"); val host = preferences.getString("host", null)
-        val diagnostics = listOf("remo-last-http-response.json", "remo-last-read-error.json", RemoDiagnostics.RECEIVE_ATTEMPT_FILE)
-            .associate { name -> File(context.filesDir, name).let { it to it.takeIf(File::isFile)?.readBytes() } }
+        val diagnostics = ReceiveDiagnosticSnapshot(context)
         val ac = IrRemoteDevice(UUID.randomUUID().toString(), "専用学習テストAC", "エアコン", appendToshibaAcActions(emptyList()).actions, RemoteModel.TOSHIBA_RG10J5_B3H_BGJ.id)
         val second = IrRemoteDevice(UUID.randomUUID().toString(), "専用学習テスト別AC", "エアコン")
         val ids = setOf(ac.id, second.id)
@@ -700,19 +699,7 @@ class AcSettingLearningInstrumentedTest {
                     if (preferences.getString("host", null) == server.host) { if (hadHost) editor.putString("host", host) else editor.remove("host") }
                     check(editor.commit())
                 },
-                {
-                    diagnostics.forEach { (file, original) ->
-                        val current = file.takeIf(File::isFile)?.let { JSONObject(it.readText()) }
-                        if (current != null && (current.optString("server") == server.marker || current.optString("endpoint") == "http://${server.host}/messages")) {
-                            val atomic = AtomicFile(file)
-                            if (original == null) atomic.delete() else {
-                                val output = atomic.startWrite()
-                                try { output.write(original); atomic.finishWrite(output) }
-                                catch (error: Throwable) { atomic.failWrite(output); throw error }
-                            }
-                        }
-                    }
-                },
+                diagnostics::restore,
             )
             var cleanupFailure: Throwable? = null
             cleanups.forEach { cleanup -> runCatching(cleanup).exceptionOrNull()?.let {
