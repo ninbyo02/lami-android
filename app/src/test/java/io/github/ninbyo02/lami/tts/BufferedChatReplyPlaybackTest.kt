@@ -151,22 +151,22 @@ class BufferedChatReplyPlaybackTest {
         val batches = mutableListOf<List<Float>>()
 
         val result = runCatching {
-            play(session, progress, 1..5, limit = 8) { chunks, started ->
+            play(session, progress, 1..7, limit = 12) { chunks, started ->
                 batches += drain(chunks, started)
                 if (batches.size == 2) {
-                    progress.presented(2)
+                    progress.presented(6)
                     throw failure
                 }
             }
         }
 
         assertSame(failure, result.exceptionOrNull())
-        assertEquals(listOf(8, 8), batches.map(List<Float>::size))
-        assertEquals(listOf(1, 2, 3, 4), session.generated)
+        assertEquals(listOf(12, 12), batches.map(List<Float>::size))
+        assertEquals((1..6).toList(), session.generated)
         assertEquals(1, session.cancels)
         val continuation = progress.continuation()
-        assertArrayEquals(floatArrayOf(0.3f, 0.3f), continuation.localTail.single(), 0f)
-        assertEquals(listOf("4"), continuation.fragments)
+        assertArrayEquals(floatArrayOf(0.5f, 0.5f), continuation.localTail.single(), 0f)
+        assertEquals(listOf("6"), continuation.fragments)
     }
 
     private suspend fun play(

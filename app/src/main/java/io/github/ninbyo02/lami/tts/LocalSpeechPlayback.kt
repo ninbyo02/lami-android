@@ -2,7 +2,6 @@ package io.github.ninbyo02.lami.tts
 
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
-import kotlin.math.abs
 
 /** Tracks text against the PCM presented by the local player's AudioTrack. */
 internal class LocalSpeechPlayback : AbstractCoroutineContextElement(Key) {
@@ -10,7 +9,7 @@ internal class LocalSpeechPlayback : AbstractCoroutineContextElement(Key) {
         var startFrame = 0L
         var endFrame: Long? = null
         var firstVoiceFrame: Long? = null
-        var pcm = emptyList<FloatArray>()
+        var pcm = emptyList<PcmSlice>()
     }
 
     data class Continuation(val localTail: List<FloatArray>, val fragments: List<String>)
@@ -22,13 +21,17 @@ internal class LocalSpeechPlayback : AbstractCoroutineContextElement(Key) {
 
     fun enqueue(text: String, fragment: Int): Part = Part(text, fragment).also(pending::addLast)
 
-    fun rendered(part: Part, pcm: List<FloatArray>) {
+    fun rendered(part: Part, pcm: List<FloatArray>) = record(part, pcm.map { PcmSlice(it) })
+
+    fun rendered(part: Part, pcm: PcmSlice) = record(part, listOf(pcm))
+
+    private fun record(part: Part, pcm: List<PcmSlice>) {
         forgetPlayed()
         part.startFrame = renderedFrames
         part.pcm = pcm
         for (block in pcm) {
             if (part.firstVoiceFrame == null) {
-                val offset = block.indexOfFirst { abs(it) > 0.00001f }
+                val offset = block.firstVoiceOffset()
                 if (offset >= 0) part.firstVoiceFrame = renderedFrames + offset
             }
             renderedFrames += block.size
@@ -67,11 +70,7 @@ internal class LocalSpeechPlayback : AbstractCoroutineContextElement(Key) {
             partial.pcm.mapNotNull { block ->
                 val offset = skip.coerceAtMost(block.size.toLong()).toInt()
                 skip -= offset
-                when (offset) {
-                    block.size -> null
-                    0 -> block
-                    else -> block.copyOfRange(offset, block.size)
-                }
+                if (offset == block.size) null else block.remainingSamples(offset)
             }
         }
         val fragments = pending.groupBy(Part::fragment).values.map { group -> group.joinToString(" ") { it.text } }

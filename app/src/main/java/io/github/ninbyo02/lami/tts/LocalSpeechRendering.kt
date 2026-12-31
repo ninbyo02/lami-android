@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 // At 24 kHz this reserves up to 720,000 Float samples (2,880,000 bytes) across completed and incomplete phrases.
-// Preparation and recovery can each hold one additional batch copy. Playback uses fixed-size blocks.
+// Preparation can hold one additional batch copy. Recovery references it and playback uses fixed-size blocks.
 private const val MAX_CHAT_REPLY_BATCH_FRAMES = 30 * LamiPcmContract.SAMPLE_RATE
 
 /** Start playback at the buffer limit or the end of the reply, using only complete phrases. */
@@ -80,7 +80,7 @@ private fun prepareChatReplyBatch(
     for ((part, samples) in parts) {
         sourceFrame += samples.sumOf(FloatArray::size)
         val end = sourceFrame - cuts.sumOf { (minOf(sourceFrame, it.last + 1) - it.first).coerceAtLeast(0) }
-        progress.rendered(part, listOf(pcm.copyFrames(frame, end)))
+        progress.rendered(part, pcm.slice(frame, end))
         frame = end
     }
     return pcm
