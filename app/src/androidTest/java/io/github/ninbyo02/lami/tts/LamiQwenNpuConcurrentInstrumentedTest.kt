@@ -196,6 +196,7 @@ class LamiQwenNpuConcurrentInstrumentedTest {
                 controller.prepareForReply()
                 assertTrue("Qwen prewarm failed", withTimeout(180_000) { ready.await() })
                 val active = checkNotNull(session.get())
+                active.enableAttemptDiagnostics()
                 report.put("tts_load_and_prepare_ms", msSince(preparation))
                 val warmTts = SystemClock.elapsedRealtimeNanos()
                 withContext(Dispatchers.Default) { active.stream("準備はこれで大丈夫です。") {} }
@@ -338,6 +339,10 @@ class LamiQwenNpuConcurrentInstrumentedTest {
         private val delegate: LamiResidentPcmSession,
         private val current: AtomicReference<Attempt?>,
     ) : LamiResidentPcmSession {
+        fun enableAttemptDiagnostics() {
+            (delegate as? LamiQwenRealtimeDiagnostics)?.setAttemptDiagnosticsEnabled(true)
+        }
+
         fun diagnostics(includeAttempt: Boolean = false): JSONObject =
             (delegate as? LamiQwenRealtimeDiagnostics)?.realtimeDiagnostics(includeAttempt)
                 ?: JSONObject().put("backend", "supertonic")
