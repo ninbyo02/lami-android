@@ -107,6 +107,42 @@ class LamiOriginAssetsTest(unittest.TestCase):
         background = ET.parse(RES / "values/ic_launcher_origin_background.xml").getroot()
         self.assertEqual(background.find("color").text, "#D0BCFF")
 
+
+    def test_origin_notification_preserves_monochrome_geometry(self):
+        original = ET.parse(RES / "drawable/ic_launcher_origin_monochrome.xml").getroot()
+        notification = ET.parse(RES / "drawable/ic_notification_lami_origin.xml").getroot()
+        self.assertEqual(notification.get(ANDROID + "width"), "24dp")
+        self.assertEqual(notification.get(ANDROID + "height"), "24dp")
+        self.assertIsNone(notification.find("group"))
+        source_paths = list(original.iter("path"))
+        notification_paths = list(notification.iter("path"))
+        self.assertEqual(len(source_paths), len(notification_paths))
+        for source, dest in zip(source_paths, notification_paths):
+            expected = dict(source.attrib)
+            for field in ("fillColor", "strokeColor"):
+                attr = ANDROID + field
+                if expected.get(attr) == "#000000":
+                    expected[attr] = "#FFFFFFFF"
+            self.assertEqual(expected, dest.attrib)
+
+    def test_all_notification_producers_use_brand_selection(self):
+        java = ROOT / "app/src/main/java"
+        producers = []
+        for path in java.rglob("*.kt"):
+            for line in path.read_text().splitlines():
+                if ".setSmallIcon(" not in line:
+                    continue
+                if path.name == "LamiNotificationIcons.kt":
+                    continue
+                self.assertIn(".setSmallIcon(LamiNotificationIcons.smallIcon(", line, str(path))
+                producers.append(path.name)
+        self.assertEqual(set(producers), {
+            "SvaAdbPairingService.kt", "BluetoothAssistStandbyService.kt",
+            "JabraUsbButtonService.kt", "LamiVoiceInteractionService.kt", "ChatTimers.kt",
+            "ScreenConversationService.kt", "HtmlBrowserPlayerService.kt",
+        })
+        self.assertEqual(len(producers), 8)
+
     def test_manifest_has_exclusive_default_and_unchanged_target(self):
         app = ET.parse(ROOT / "app/src/main/AndroidManifest.xml").getroot().find("application")
         launcher = "android.intent.category.LAUNCHER"

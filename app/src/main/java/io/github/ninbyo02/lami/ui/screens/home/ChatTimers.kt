@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import io.github.ninbyo02.lami.branding.LamiNotificationIcons
 import android.Manifest
 import android.app.AlarmManager
 import android.app.Notification
@@ -19,7 +20,6 @@ import android.util.AtomicFile
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import io.github.ninbyo02.lami.MainActivity
-import io.github.ninbyo02.lami.R
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -281,7 +281,7 @@ internal class AndroidChatTimerNotifications(context: Context) : ChatTimerNotifi
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val open = PendingIntent.getActivity(app, 0, Intent(app, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         if (record.reminderTitle != null) {
-            val notification = NotificationCompat.Builder(app, CHANNEL).setSmallIcon(R.drawable.ic_timer_notification)
+            val notification = NotificationCompat.Builder(app, CHANNEL).setSmallIcon(LamiNotificationIcons.smallIcon(app))
                 .setContentTitle("リマインダー").setContentText(record.reminderTitle)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(record.reminderTitle))
                 .setCategory(Notification.CATEGORY_REMINDER).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
@@ -289,7 +289,7 @@ internal class AndroidChatTimerNotifications(context: Context) : ChatTimerNotifi
             manager.notify(tag(record.id), 1, notification)
             return
         }
-        val notification = NotificationCompat.Builder(app, CHANNEL).setSmallIcon(R.drawable.ic_timer_notification)
+        val notification = NotificationCompat.Builder(app, CHANNEL).setSmallIcon(LamiNotificationIcons.smallIcon(app))
             .setContentTitle("タイマー終了").setContentText("${chatTimerDurationLabel(record.durationMs)}のタイマーが終了しました。")
             .setCategory(Notification.CATEGORY_ALARM).setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(open).setDeleteIntent(stop).setAutoCancel(false)

@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.assistant
 
+import io.github.ninbyo02.lami.branding.LamiNotificationIcons
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -282,7 +283,7 @@ class BluetoothAssistStandbyService : Service() {
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         startForeground(51, Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setSmallIcon(LamiNotificationIcons.smallIcon(this))
             .setContentTitle("LAMI Bluetooth待機")
             .setContentText("Pioneer / ${window?.minutes ?: BluetoothStandbyWindow.DEFAULT_MINUTES}分・音声入力は画面で確認")
             .setContentIntent(setup).setOngoing(true)

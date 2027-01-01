@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.assistant
 
+import io.github.ninbyo02.lami.branding.LamiNotificationIcons
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -67,7 +68,7 @@ class JabraUsbButtonService : Service() {
             Intent(this, JabraUsbSetupActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         startForeground(42, Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setSmallIcon(LamiNotificationIcons.smallIcon(this))
             .setContentTitle("LAMI Jabra USB")
             .setContentText("ボタン待機中")
             .setContentIntent(setup).setOngoing(true)
