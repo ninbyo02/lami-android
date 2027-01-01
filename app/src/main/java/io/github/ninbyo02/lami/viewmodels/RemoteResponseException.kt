@@ -18,6 +18,7 @@ internal class RemoteResponseException(
         INVALID_JSON("サーバーの応答形式を読み取れませんでした"),
         INCOMPLETE_STREAM("サーバーの応答が途中で終了しました"),
         EMPTY_RESPONSE("サーバーから空の応答が返りました"),
+        RESPONSE_TOO_LARGE("サーバーの応答がサイズ上限を超えました"),
         EMPTY_TRANSCRIPT("動画の音声の文字起こしを取得できませんでした"),
         VIDEO_UNSUPPORTED("現在のモデルまたはサーバーが動画を受け付けませんでした。Lami コントロールで対応状況を確認してください"),
         CONNECTION("サーバーに接続できませんでした。接続先を確認してください。"),

@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.asr.platform.sva
 
+import io.github.ninbyo02.lami.branding.LamiNotificationIcons
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
@@ -13,7 +14,6 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.util.Log
-import io.github.ninbyo02.lami.R
 import io.github.ninbyo02.lami.sva.adb.LocalAdb
 import io.github.ninbyo02.lami.sva.adb.LocalAdbDiscovery
 import kotlinx.coroutines.CancellationException
@@ -123,7 +123,7 @@ class SvaAdbPairingService : Service() {
     }
 
     private fun base(title: String, text: String, ongoing: Boolean): Notification.Builder =
-        Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_launcher_monochrome)
+        Notification.Builder(this, CHANNEL).setSmallIcon(LamiNotificationIcons.smallIcon(this))
             .setContentTitle(title).setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
             .setOnlyAlertOnce(true).setOngoing(ongoing).setAutoCancel(!ongoing)
 

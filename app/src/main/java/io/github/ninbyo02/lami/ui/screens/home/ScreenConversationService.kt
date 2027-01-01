@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import io.github.ninbyo02.lami.branding.LamiNotificationIcons
 import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
@@ -100,7 +101,7 @@ internal class ScreenConversationService : Service() {
             ServiceCompat.startForeground(
                 this, NOTIFICATION_ID,
                 Notification.Builder(this, CHANNEL)
-                    .setSmallIcon(android.R.drawable.ic_menu_view)
+                    .setSmallIcon(LamiNotificationIcons.smallIcon(this))
                     .setContentTitle("ラミィと画面共有中")
                     .setContentText("小窓で会話しながら、端末の画面を認識します。")
                     .setOngoing(true)
