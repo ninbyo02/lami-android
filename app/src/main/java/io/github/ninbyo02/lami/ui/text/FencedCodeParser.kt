@@ -17,6 +17,33 @@ internal const val UNEXECUTED_EDIT_WARNING = "編集指示が実行されませ�
 
 private data class OpeningFence(val lang: String?, val marker: String, val inlineCode: String? = null)
 
+internal data class MarkdownCodeFence(val start: Int, val endExclusive: Int, val isClosed: Boolean)
+
+private val potentialFenceLines = Regex("""(?m)^([ \t]*(?:>[ \t]*)*)([`~]{3}[^\r\n]*)""")
+
+/** Finds code fences without rebuilding their source or normalizing line endings. */
+internal fun fencedMarkdownCodeRanges(text: String): Sequence<MarkdownCodeFence> = sequence {
+    var openingFence: OpeningFence? = null
+    var openingStart = 0
+    var openingQuoteDepth = 0
+    for (match in potentialFenceLines.findAll(text)) {
+        val (prefix, line) = match.destructured
+        val quoteDepth = prefix.count { it == '>' }
+        val open = openingFence
+        if (open == null) {
+            openingFence = parseOpeningFence(line) ?: continue
+            openingStart = match.range.first
+            openingQuoteDepth = quoteDepth
+        } else if (quoteDepth == openingQuoteDepth && isClosingFence(line, open.marker)) {
+            yield(MarkdownCodeFence(openingStart, match.range.last + 1, isClosed = true))
+            openingFence = null
+        }
+    }
+    if (openingFence != null) {
+        yield(MarkdownCodeFence(openingStart, text.length, isClosed = false))
+    }
+}
+
 fun parseFencedCodeSegments(input: String): List<Segment> {
     if (input.isEmpty()) {
         return listOf(Segment.Text(input))
