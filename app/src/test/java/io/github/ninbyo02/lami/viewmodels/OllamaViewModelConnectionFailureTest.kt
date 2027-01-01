@@ -3,6 +3,7 @@ package io.github.ninbyo02.lami.viewmodels
 import android.media.MediaFormat
 import android.net.Uri
 import android.provider.Settings
+import io.github.ninbyo02.lami.BuildConfig
 import io.github.ninbyo02.lami.UiState
 import io.github.ninbyo02.lami.api.RetrofitClient
 import io.github.ninbyo02.lami.api.SERVER_SELECTION_REQUIRED_MESSAGE
@@ -120,8 +121,14 @@ class OllamaViewModelConnectionFailureTest {
     }
 
     @Test
-    fun edgeGalleryMarkdownPreservesCodeAcrossOllamaChunks() = runTest(dispatcher) {
-        assertOllamaMarkdownPreserved(MarkdownStreamingMode.EDGE_GALLERY_COMPAT, "Before\nexample", "After\ninline")
+    fun storedEdgeGalleryModePreservesCodeAcrossOllamaChunks() = runTest(dispatcher) {
+        // Release uses the default Markdown mode for this saved developer setting.
+        val proseNewline = if (BuildConfig.DEBUG) "\n" else "\\n"
+        assertOllamaMarkdownPreserved(
+            MarkdownStreamingMode.EDGE_GALLERY_COMPAT,
+            "Before${proseNewline}example",
+            "After${proseNewline}inline",
+        )
     }
 
     private suspend fun TestScope.assertOllamaMarkdownPreserved(
