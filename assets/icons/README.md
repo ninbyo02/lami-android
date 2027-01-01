@@ -21,3 +21,17 @@ SVG path geometry and adaptive resource contracts are checked by
 `python3 scripts/tests/test_lami_brand_assets.py`. When changing the master,
 render SVG at the exact density sizes (do not scale a previous WebP), encode
 WebP losslessly, and synchronize the vector paths before running the checks.
+
+## LAMI Origin (heritage logo)
+
+The preceding logo is preserved without redrawing as `lami-origin.svg`,
+`lami-origin-monochrome.svg`, and `lami-origin-playstore.png` from commit
+`c3375b40e9eca14d041afc120d4138fc429798aa`. Its original Android foreground,
+legacy rasters, lavender background and themed variant are stored under
+`ic_launcher_origin*`. The API 26 resource omits the API 33 monochrome element.
+The official SVG, Play Store graphic, in-app logo and notification icons remain unchanged.
+Settings → 表示設定 → アプリアイコン selects LAMI (default) or LAMI Origin.
+The two stable launcher aliases target the same always-enabled MainActivity.
+Android's API 33+ atomic component update persists the exclusive selection;
+there is no second app preference. Existing home-screen shortcuts may need to
+be re-added after migration or switching, depending on the launcher.

@@ -244,12 +244,34 @@
             android:launchMode="singleTop"
             android:exported="true"
             android:label="${lamiApplicationLabel}"
-            android:theme="@style/Theme.Ollama">
+            android:theme="@style/Theme.Ollama" />
+        <!-- Only launcher aliases are switched; MainActivity remains enabled for direct intents. -->
+        <activity-alias
+            android:name="io.github.ninbyo02.lami.LauncherOfficial"
+            android:targetActivity="io.github.ninbyo02.lami.MainActivity"
+            android:enabled="true"
+            android:exported="true"
+            android:label="${lamiApplicationLabel}"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
+        <activity-alias
+            android:name="io.github.ninbyo02.lami.LauncherOrigin"
+            android:targetActivity="io.github.ninbyo02.lami.MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:label="${lamiApplicationLabel}"
+            android:icon="@mipmap/ic_launcher_origin"
+            android:roundIcon="@mipmap/ic_launcher_origin_round">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
     </application>
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
