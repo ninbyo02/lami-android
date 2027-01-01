@@ -3,6 +3,7 @@ package io.github.ninbyo02.lami.viewmodels
 import android.media.MediaFormat
 import android.net.Uri
 import android.provider.Settings
+import io.github.ninbyo02.lami.BuildConfig
 import io.github.ninbyo02.lami.UiState
 import io.github.ninbyo02.lami.api.RetrofitClient
 import io.github.ninbyo02.lami.api.SERVER_SELECTION_REQUIRED_MESSAGE
@@ -28,6 +29,7 @@ import io.github.ninbyo02.lami.ui.screens.home.buildFinalizedStreamingResponseFo
 import io.github.ninbyo02.lami.ui.screens.home.createAssistantMessage
 import io.github.ninbyo02.lami.ui.screens.home.liveAudioOnlyPrompt
 import io.github.ninbyo02.lami.ui.screens.home.sanitizeAssistantTextForTts
+import io.github.ninbyo02.lami.ui.text.MarkdownStreamingMode
 import io.github.ninbyo02.lami.util.AUTHENTICATED_HTTPS_REQUIRED
 import androidx.lifecycle.viewModelScope
 import java.io.File
@@ -112,7 +114,116 @@ class OllamaViewModelConnectionFailureTest {
     }
 
     @Test
-    fun `Ollama completes and stores the full reply while logging only repair metrics`() = runTest(dispatcher) {
+    fun defaultMarkdownPreservesCodeAcrossOllamaChunks() = runTest(dispatcher) {
+        assertOllamaMarkdownPreserved(MarkdownStreamingMode.LAMI_RECOVERY_V1, "Before\\nexample", "After\\ninline")
+    }
+
+    @Test
+    fun storedEdgeGalleryModePreservesCodeAcrossOllamaChunks() = runTest(dispatcher) {
+        // Release uses the default Markdown mode for this saved developer setting.
+        val proseNewline = if (BuildConfig.DEBUG) "\n" else "\\n"
+        assertOllamaMarkdownPreserved(
+            MarkdownStreamingMode.EDGE_GALLERY_COMPAT,
+            "Before${proseNewline}example",
+            "After${proseNewline}inline",
+        )
+    }
+
+    private suspend fun TestScope.assertOllamaMarkdownPreserved(
+        mode: MarkdownStreamingMode,
+        expectedOpening: String,
+        expectedClosing: String,
+    ) {
+        val openingChunks = listOf("Before\\", "nexample\n")
+        val codeChunks = listOf(
+            "`", "```python\r", "\n",
+            "def example():\r\n",
+            "    ", "label = \"a=b,1,2 # literal\"\r\n",
+            "    ", "return label + \"\\n\" + \"\\", "n\"\r", "\n",
+            "```", "`\r\n",
+            "~", "~~~javascript\n",
+            "const example = `\n",
+            "~~~\n",
+            "literal \\n inside the template`;\n",
+            "const pattern = /\\n/g;\n",
+            "~~", "~~\n",
+        )
+        val inlineCode = " ``split('\\n')``.\n"
+        val closingChunks = listOf("After\\", "ninline", " ``split('\\", "n')``.\n")
+        val checkpoint = "Streaming checkpoint.\n"
+        val expectedPartial = "$expectedOpening\n${codeChunks.joinToString("")}$checkpoint"
+        val expectedFinal = expectedPartial + expectedClosing + inlineCode
+        val rawReply = (openingChunks + codeChunks + checkpoint + closingChunks).joinToString("")
+        val request = CompletableDeferred<JSONObject>()
+        val finish = CountDownLatch(1)
+        LocalStreamingChatServer(nativeChat = { body, output ->
+            request.complete(body)
+            fun writeChunk(text: String, done: Boolean = false) {
+                val chunk = JSONObject().put("message", JSONObject().put("content", text)).put("done", done)
+                output.appendLine(chunk.toString())
+            }
+            (openingChunks + codeChunks + checkpoint).forEach { writeChunk(it) }
+            output.flush()
+            check(finish.await(15, TimeUnit.SECONDS))
+            closingChunks.dropLast(1).forEach { writeChunk(it) }
+            writeChunk(closingChunks.last(), done = true)
+        }).use { server ->
+            val database = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), ChatDatabase::class.java)
+                .allowMainThreadQueries().build()
+            try {
+                val repository = ChatRepository(database.messageDao(), database.chatDao())
+                val chatId = repository.newChat(Chat(title = "Ollama Markdown fixture"))
+                withReplyLoggingModel(server.url, RemoteProvider.OLLAMA, repository, mode) { vm ->
+                    val coordinator = AssistantMessageLifecycleCoordinator(OllamaViewModelAssistantMessageLifecycleStore(vm))
+                    val prompt = "Return sample code"
+                    val generation = async {
+                        vm.sendPrompt(prompt, "fixture-model", chatId = chatId, includeHistory = false)
+                    }
+                    val (partialText, pendingId) = try {
+                        val state = withContext(Dispatchers.IO) {
+                            withTimeout(10_000) {
+                                vm.uiState.first {
+                                    it is UiState.Error || it is UiState.Streaming && checkpoint.trimEnd() in it.partialText
+                                }
+                            }
+                        }
+                        val streaming = state as UiState.Streaming
+                        val pending = coordinator.upsertPlaceholder(
+                            existingMessageId = null,
+                            placeholderPayload = createAssistantMessage(chatId, streaming.partialText),
+                            nowEpochMs = System.currentTimeMillis(),
+                        )
+                        streaming.partialText to requireNotNull(pending.messageId)
+                    } finally {
+                        finish.countDown()
+                    }
+                    generation.await()
+                    val success = vm.uiState.value as UiState.Success
+                    val body = request.await()
+                    assertTrue(body.getBoolean("stream"))
+                    val messages = body.getJSONArray("messages")
+                    assertEquals(prompt, messages.getJSONObject(messages.length() - 1).getString("content"))
+                    assertEquals(expectedFinal, success.outputText)
+                    assertEquals(expectedPartial, partialText)
+                    assertEquals(rawReply.takeUnless { it == expectedFinal }, success.originalResponse)
+
+                    val finalText = buildFinalizedStreamingResponseForPersist(
+                        success.outputText,
+                        mode,
+                        preserveMarkdown = success.preserveMarkdown,
+                    )
+                    val saved = coordinator.complete(pendingId, createAssistantMessage(chatId, finalText))
+                    assertEquals(pendingId, saved.messageId)
+                    assertEquals(expectedFinal, repository.readHistoryBody(pendingId))
+                }
+            } finally {
+                database.close()
+            }
+        }
+    }
+
+    @Test
+    fun `Ollama completes and stores the full reply without logging the body`() = runTest(dispatcher) {
         val marker = "REMOTE_REPLY_FIXTURE"
         val reply = "$marker 日本語🍀\n" + "あ".repeat(9_000) + " $marker"
         LocalStreamingChatServer(nativeChat = { _, output ->
@@ -128,14 +239,16 @@ class OllamaViewModelConnectionFailureTest {
                     val prompt = "質問の全文"
                     vm.insertMessage(Message(chatId = chatId, message = prompt, isSendbyMe = true))
                     vm.sendPrompt(prompt, "fixture-model", chatId = chatId, includeHistory = false)
-                    val answer = (vm.uiState.value as UiState.Success).outputText
-                    assertEquals(reply, answer)
+                    val success = vm.uiState.value as UiState.Success
+                    assertEquals(reply, success.outputText)
                     val coordinator = AssistantMessageLifecycleCoordinator(OllamaViewModelAssistantMessageLifecycleStore(vm))
-                    val finalText = buildFinalizedStreamingResponseForPersist(answer)
+                    val finalText = buildFinalizedStreamingResponseForPersist(
+                        success.outputText,
+                        preserveMarkdown = success.preserveMarkdown,
+                    )
                     val saved = coordinator.complete(null, createAssistantMessage(chatId, finalText))
                     assertEquals(reply, repository.readHistoryBody(requireNotNull(saved.messageId)))
                     assertEquals(prompt, repository.getMessagesSnapshot(chatId).first().message)
-                    assertTrue(ShadowLog.getLogsForTag("PY_REPAIR").any { "outputLength=${reply.length}" in it.msg })
                     assertNoReplyInLogs(marker)
                 }
             } finally {
@@ -623,17 +736,20 @@ class OllamaViewModelConnectionFailureTest {
         url: String,
         provider: RemoteProvider,
         repository: ChatRepository,
+        markdownMode: MarkdownStreamingMode = MarkdownStreamingMode.DEFAULT,
         check: suspend (OllamaViewModel) -> Unit,
     ) {
 
         val settings = SettingsPreferences(RuntimeEnvironment.getApplication())
         val previousProvider = settings.remoteProviderFlow.first()
         val previousCodexEnabled = settings.codexExecutionSettingsFlow.first().enabled
+        val previousMarkdownMode = settings.markdownStreamingModeFlow.first()
         val previousUrl = RetrofitClient.currentBaseUrl()
         var vm: OllamaViewModel? = null
         try {
             settings.saveRemoteProvider(provider)
             settings.saveCodexEnabled(false)
+            settings.saveMarkdownStreamingMode(markdownMode)
             RetrofitClient.initialize(selectedServer(url))
             val model = OllamaViewModel(repository, ModelPreferenceRepository(FakeModelPreferenceDao()), settings,
                 "fixture-model", MutableStateFlow(url), shouldAutoLoadModels = false)
@@ -643,6 +759,7 @@ class OllamaViewModelConnectionFailureTest {
             closeModel(vm)
             settings.saveRemoteProvider(previousProvider)
             settings.saveCodexEnabled(previousCodexEnabled)
+            settings.saveMarkdownStreamingMode(previousMarkdownMode)
             RetrofitClient.initialize(selectedServer(previousUrl))
         }
     }
