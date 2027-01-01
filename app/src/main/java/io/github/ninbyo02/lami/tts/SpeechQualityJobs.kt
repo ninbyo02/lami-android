@@ -8,6 +8,8 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.os.PersistableBundle
 import android.os.PowerManager
 import android.os.Process
@@ -23,6 +25,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -120,10 +124,32 @@ internal object SpeechQualityJobs {
         scheduler.cancel(PERIODIC); scheduler.cancel(MANUAL)
     }
 
+    internal suspend fun recoverInterruptedAudit(store: SpeechQualityStore): SpeechQualityState {
+        val caller = currentCoroutineContext()
+        val saved = store.readRequired()
+        caller.ensureActive()
+        if (saved.runningUntil == 0L && saved.tasks.all { it.owner.isNullOrEmpty() } &&
+            saved.userChecks.none { it.status == "checking" }) return saved
+
+        // Only the serial audit worker claims tasks. An earlier worker has exited or
+        // its process was killed. Keep checkpoints and the backoff of unclaimed tasks.
+        return store.update { state ->
+            caller.ensureActive()
+            pauseState(state) { !it.owner.isNullOrEmpty() }
+            state
+        }
+    }
+
     internal fun pauseState(state: SpeechQualityState) {
+        pauseState(state) { it.userRuleId != null || it.transferRuleId != null }
+    }
+
+    private fun pauseState(state: SpeechQualityState, release: (SpeechQualityTask) -> Boolean) {
         state.runningUntil = 0
-        for (i in state.tasks.indices) if (state.tasks[i].userRuleId != null || state.tasks[i].transferRuleId != null)
-            state.tasks[i] = state.tasks[i].copy(owner = "", leaseUntil = 0)
+        for (index in state.tasks.indices) {
+            val task = state.tasks[index]
+            if (release(task)) state.tasks[index] = task.copy(owner = "", leaseUntil = 0)
+        }
         for (i in state.userChecks.indices) if (state.userChecks[i].status == "checking")
             state.userChecks[i] = state.userChecks[i].copy(status = "pending")
     }
@@ -184,7 +210,6 @@ internal object SpeechQualityJobs {
 class SpeechQualityJobService : JobService() {
     private class Audit(val key: String) {
         @Volatile var stopped = false
-        @Volatile var store: SpeechQualityStore? = null
         lateinit var job: Job
     }
 
@@ -193,6 +218,7 @@ class SpeechQualityJobService : JobService() {
             .apply { isDaemon = true }
     }.asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + worker)
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var retentionJob: Job? = null
     // JobService callbacks and ownership changes run on the main thread.
     private var activeAudit: Audit? = null
@@ -227,11 +253,12 @@ class SpeechQualityJobService : JobService() {
         val audit = Audit(jobKey(parameters))
         activeAudit = audit
         audit.job = scope.launch {
+            var auditStore: SpeechQualityStore? = null
             var failed = false
             var madeProgress = false
             try {
                 val store = SpeechQualityJobs.store(this@SpeechQualityJobService, diagnostic)
-                audit.store = store
+                auditStore = store
                 madeProgress = runPass(store, parameters) { !audit.stopped && isActive }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -242,9 +269,9 @@ class SpeechQualityJobService : JobService() {
                 var again = failed && !manual
                 var continueNow = false
                 try {
-                    // onStopJob owns the persisted pause for a stopped audit.
+                    // A stopped audit leaves its checkpoints for the next worker to recover.
                     if (!audit.stopped) {
-                        val store = audit.store
+                        val store = auditStore
                         again = again || store?.shouldResumeUserAudit() == true ||
                             manual && store?.hasPendingTransfers() == true
                         store?.update { state ->
@@ -257,17 +284,21 @@ class SpeechQualityJobService : JobService() {
                     again = true
                     android.util.Log.w("LamiSpeechQuality", "job_cleanup_deferred", failure)
                 } finally {
-                    withContext(NonCancellable + Dispatchers.Main.immediate) {
-                        if (activeAudit !== audit) return@withContext
-                        activeAudit = null
-                        try {
-                            SpeechQualityRuntime.updated(this@SpeechQualityJobService)
-                        } catch (failure: Exception) {
-                            android.util.Log.w("LamiSpeechQuality", "job_notification_deferred", failure)
+                    withContext(NonCancellable) {
+                        val finished = withContext(Dispatchers.Main.immediate) finish@{
+                            if (activeAudit !== audit) return@finish false
+                            activeAudit = null
+                            try {
+                                SpeechQualityRuntime.updated(this@SpeechQualityJobService)
+                            } catch (failure: Exception) {
+                                android.util.Log.w("LamiSpeechQuality", "job_notification_deferred", failure)
+                            }
+                            jobFinished(parameters, again && !continueNow)
+                            true
                         }
-                        // Schedule bounded work only after finishing the current run of the same job ID.
-                        jobFinished(parameters, again && !continueNow)
-                        if (continueNow) try {
+                        // A continuation reads the store. Keep it on the worker and let it
+                        // enqueue even if finishing the current job unbinds the service.
+                        if (finished && continueNow) try {
                             continueManual(diagnostic, diagnostic == null || parameters.extras.getBoolean("importUserReadings"))
                         } catch (failure: Exception) {
                             android.util.Log.w("LamiSpeechQuality", "job_continuation_deferred", failure)
@@ -287,7 +318,9 @@ class SpeechQualityJobService : JobService() {
         val manual = parameters.extras.getBoolean("manual")
         val diagnostic = parameters.extras.getString("diagnostic")
         if (!isRunning()) return false
-        if (manual && parameters.extras.getBoolean("importUserReadings") && !store.read().userAuditRequested && !store.hasPendingTransfers()) return false
+        val saved = SpeechQualityJobs.recoverInterruptedAudit(store)
+        if (!isRunning()) return false
+        if (manual && parameters.extras.getBoolean("importUserReadings") && !saved.userAuditRequested && !store.hasPendingTransfers()) return false
         fun allowed(): Boolean {
             if (!isRunning()) return false
             if (diagnostic != null) return true
@@ -341,22 +374,18 @@ class SpeechQualityJobService : JobService() {
         audit.stopped = true
         activeAudit = null
         audit.job.cancel()
-        val store = audit.store
-        return try {
-            val resume = !parameters.extras.getBoolean("manual") ||
-                store?.shouldResumeUserAudit() == true || store?.hasPendingTransfers() == true
-            store?.update(SpeechQualityJobs::pauseState)
-            resume
-        } catch (failure: Exception) {
-            android.util.Log.w("LamiSpeechQuality", "job_pause_deferred", failure)
-            true
-        } finally {
-            // Native decode/generation is synchronous. Terminate only our audit process.
-            if (Application.getProcessName()?.endsWith(":speech_quality") == true) Process.killProcess(Process.myPid())
+        if (Application.getProcessName()?.endsWith(":speech_quality") == true) {
+            // JobService sends the stop acknowledgement after this callback returns.
+            // Then terminate synchronous native work before accepting another job.
+            mainHandler.postAtFrontOfQueue { Process.killProcess(Process.myPid()) }
         }
+        // A system interruption can leave pending work even if the store is locked.
+        // The next invocation checks the saved request and recovers abandoned claims.
+        return parameters.stopReason != JobParameters.STOP_REASON_CANCELLED_BY_APP
     }
 
     override fun onDestroy() {
+        activeAudit?.stopped = true
         activeAudit = null
         scope.cancel()
         worker.close()
