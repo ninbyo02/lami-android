@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
@@ -83,14 +84,28 @@ object RetrofitClient {
         get() = connection?.retrofit?.create(OllamaApiService::class.java)
             ?: error(SERVER_SELECTION_REQUIRED_MESSAGE)
 
-    internal fun forEndpoint(url: String, apiKey: String, readTimeoutMs: Long = client.readTimeoutMillis.toLong()): OllamaApiService {
+    internal fun streamingChatForEndpoint(
+        url: String,
+        apiKey: String,
+        readTimeoutMs: Long = client.readTimeoutMillis.toLong(),
+    ): (OllamaRequest) -> Call {
+        val retrofit = retrofitForEndpoint(url, apiKey, readTimeoutMs)
+        val api = retrofit.create(OllamaApiService::class.java)
+        return { request ->
+            // Retrofit buffers unsuccessful bodies before returning them, even with @Streaming.
+            // Keep its request encoding and call factory, and read the body through OkHttp.
+            retrofit.callFactory().newCall(api.generateTextStream(request).request())
+        }
+    }
+
+    private fun retrofitForEndpoint(url: String, apiKey: String, readTimeoutMs: Long): Retrofit {
         val endpoint = requireNotNull(normalizeServerBaseUrl(url, authenticated = apiKey.isNotBlank())) {
             validateUrlFormat(url, authenticated = apiKey.isNotBlank()).errorMessage ?: SERVER_SELECTION_REQUIRED_MESSAGE
         }
         val cached = connection?.retrofit
         val defaultTimeout = readTimeoutMs == client.readTimeoutMillis.toLong()
         if (cached?.baseUrl()?.toString() == endpoint && apiKey.isBlank() && defaultTimeout) {
-            return cached.create(OllamaApiService::class.java)
+            return cached
         }
         val endpointClient = if (apiKey.isBlank() && defaultTimeout) client else client.newBuilder()
             .readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
@@ -99,7 +114,7 @@ object RetrofitClient {
                     chain.proceed(chain.request().newBuilder().header("Authorization", "Bearer $apiKey").build())
                 }
             }.build()
-        return buildRetrofit(endpoint, endpointClient).create(OllamaApiService::class.java)
+        return buildRetrofit(endpoint, endpointClient)
     }
 
     private fun buildRetrofit(baseUrl: String, client: OkHttpClient): Retrofit = Retrofit.Builder()

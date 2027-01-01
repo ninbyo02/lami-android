@@ -12,7 +12,6 @@ import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.ninbyo02.lami.UiState
-import io.github.ninbyo02.lami.api.OllamaApiService
 import io.github.ninbyo02.lami.api.OllamaRequest
 import io.github.ninbyo02.lami.api.OllamaChatMessage
 import io.github.ninbyo02.lami.api.OllamaOptions
@@ -725,11 +724,11 @@ class OllamaViewModel(
                 validateUrlFormat(activeBaseUrl, authenticated = apiKey.isNotBlank())
             }
             require(transport.isValid) { transport.errorMessage ?: SERVER_SELECTION_REQUIRED_MESSAGE }
-            val nativeApi = when {
+            val nativeChat = when {
                 useCodex || activeRemoteProvider.usesOpenAiCompatibleApi() -> null
-                isLiveConversation -> RetrofitClient.forEndpoint(activeBaseUrl, apiKey, readTimeoutMs =
+                isLiveConversation -> RetrofitClient.streamingChatForEndpoint(activeBaseUrl, apiKey, readTimeoutMs =
                     LiveAnswerTimeouts.forRemote(attachmentUris.isNotEmpty() || audioUri != null || videoAttachmentUri != null).firstTextMs)
-                else -> RetrofitClient.forEndpoint(activeBaseUrl, apiKey)
+                else -> RetrofitClient.streamingChatForEndpoint(activeBaseUrl, apiKey)
             }
             val modelSource = ModelSource(activeBaseUrl.trimEnd('/'), activeRemoteProvider)
             val modelKey = ModelDetailsKey(modelSource, model.trim())
@@ -839,7 +838,7 @@ class OllamaViewModel(
                 }
             }
             suspend fun collectAnswer(attempt: LiveAnswerAttempt?): StreamingResult =
-                if (nativeApi == null) {
+                if (nativeChat == null) {
                     val serverPrompt = if (transcribeVideoAudio) {
                         val videoTranscript = transcribeLemonadeVideoAudio(
                             activeBaseUrl, model, requireNotNull(encodedAudio), requestGeneration, profile.connection,
@@ -881,7 +880,7 @@ class OllamaViewModel(
                         options = OllamaOptions(numPredict = remoteTokenBudget.effectiveOutputTokens),
                         keepAlive = if (activeRemoteProvider == RemoteProvider.OLLAMA) profile.unloadMode.ollamaKeepAlive() else null,
                     )
-                    collectStreamingResponse(nativeApi, request, requestGeneration, requestProgress, attempt)
+                    collectStreamingResponse(nativeChat(request), requestGeneration, requestProgress, attempt)
                 }
             val streamingResult = withContext(Dispatchers.IO) {
                 remoteTransportMutex.withLock {
@@ -891,7 +890,13 @@ class OllamaViewModel(
                         timeouts = LiveAnswerTimeouts.forRemote(
                             hasMedia = encodedImages.isNotEmpty() || encodedAudio != null || encodedVideo != null,
                         ),
-                        shouldRetry = { (it as? RemoteResponseException)?.reason != RemoteResponseException.Reason.GPU_BUSY },
+                        shouldRetry = { failure ->
+                            when ((failure as? RemoteResponseException)?.reason) {
+                                RemoteResponseException.Reason.GPU_BUSY,
+                                RemoteResponseException.Reason.RESPONSE_TOO_LARGE -> false
+                                else -> true
+                            }
+                        },
                         onRetry = { failure ->
                             Log.w("OllamaError", "Retrying live answer after ${failure.javaClass.simpleName}")
                             progress = LiveInferenceProgress(SystemClock.elapsedRealtime())
@@ -962,7 +967,7 @@ class OllamaViewModel(
                     codexHtmlManifest = streamingResult.codexHtmlManifest,
                     originalResponse = (streamingResult.originalResponse ?: streamingResult.text).takeUnless { it == finalText },
                     localWeatherMemory = (replyContext as? LocalReplyContext)?.turnMemory()?.encode(),
-                    preserveMarkdown = nativeApi != null,
+                    preserveMarkdown = nativeChat != null,
                 )
                 withContext(Dispatchers.Main.immediate) {
                     remoteRequests.publishIfActive(requestGeneration) {
@@ -1021,27 +1026,17 @@ class OllamaViewModel(
     }
 
     private fun collectStreamingResponse(
-        api: OllamaApiService,
-        request: OllamaRequest,
+        call: OkHttpCall,
         requestGeneration: Long,
         requestProgress: RemoteInferenceProgress,
         liveAttempt: LiveAnswerAttempt?,
     ): StreamingResult {
         val progress = requestProgress.progress
-        val call = api.generateTextStream(request)
         val cancelCall = call::cancel
         remoteRequests.registerCall(requestGeneration, cancelCall)
         try {
             remoteRequests.ensureActive(requestGeneration)
             if (liveAttempt?.isCurrent?.invoke() == false) throw CancellationException("live answer stopped")
-            val response = call.execute()
-            remoteRequests.ensureActive(requestGeneration)
-            if (!response.isSuccessful) {
-                val error = response.errorBody()?.use { it.string() }
-                throw remoteHttpResponseException(response.code(), error)
-            }
-
-            val body = response.body() ?: throw RemoteResponseException(RemoteResponseException.Reason.EMPTY_RESPONSE)
             val activeMarkdownStreamingMode = markdownStreamingMode
             val source = StringBuilder()
             val streamingUiUpdateIntervalMs = 80L
@@ -1052,10 +1047,17 @@ class OllamaViewModel(
             var timeToFirstTokenMs: Long? = null
             var assistantUpdateCount = 0
 
-            body.charStream().buffered().use { reader ->
+            call.useInferenceResponse({ remoteRequests.ensureActive(requestGeneration) }) { response ->
+                val body = response.body?.let { RemoteInferenceResponse(it) }
+                if (!response.isSuccessful) {
+                    throw remoteHttpResponseException(response.code, body?.readText())
+                }
+                if (body == null || response.code == 204 || response.code == 205) {
+                    throw RemoteResponseException(RemoteResponseException.Reason.EMPTY_RESPONSE)
+                }
                 while (true) {
                     remoteRequests.ensureActive(requestGeneration)
-                    val rawLine = reader.readLine() ?: break
+                    val rawLine = body.readLine() ?: break
                     remoteRequests.ensureActive(requestGeneration)
                     val line = rawLine.trim()
                     if (line.isEmpty()) {
@@ -1177,6 +1179,7 @@ class OllamaViewModel(
         deviceTimeTool?.advertise(request)
         val codexSpeech = codexSettings?.let { CodexSpeechTranscript() }
         var deviceTimeSent = false
+        val responseBudget = RemoteInferenceResponseBudget()
         val collector = OpenAiStreamCollector(
             elapsedMs = { progress.elapsedMs(SystemClock.elapsedRealtime()) },
             ensureActive = { remoteRequests.ensureActive(requestGeneration) },
@@ -1202,8 +1205,9 @@ class OllamaViewModel(
         while (true) {
             terminal = withOpenAiCompatibleChatResponse(
                 transportProvider, config, request, base64Mp4 != null, requestGeneration, liveAttempt,
+                responseBudget,
             ) { response ->
-                response.bufferedReader().use { reader -> collector.collect(reader::readLine) }
+                collector.collect(response::readLine)
             }
             if (deviceTimeTool == null || terminal.finishReason != "tool_calls") break
             if (deviceTimeSent) throw IOException("端末時刻スキルが繰り返し呼び出されました。")
@@ -1266,8 +1270,8 @@ class OllamaViewModel(
         return withOpenAiCompatibleChatResponse(
             RemoteProvider.LEMONADE, RemoteProvider.LEMONADE.toOpenAiCompatibleConfig(baseUrl, connection),
             request, hasVideo = false, requestGeneration,
-        ) { stream ->
-            val response = parseRemoteResponseJson(stream.bufferedReader().readText())
+        ) { body ->
+            val response = parseRemoteResponseJson(body.readText())
             if (!response.isNull("error")) throw RemoteResponseException(RemoteResponseException.Reason.SERVER_ERROR)
             remoteRequests.ensureActive(requestGeneration)
             val choice = response.optJSONArray("choices")?.optJSONObject(0)
@@ -1284,7 +1288,8 @@ class OllamaViewModel(
         hasVideo: Boolean,
         requestGeneration: Long,
         liveAttempt: LiveAnswerAttempt? = null,
-        readResponse: (java.io.InputStream) -> T,
+        responseBudget: RemoteInferenceResponseBudget = RemoteInferenceResponseBudget(),
+        readResponse: (RemoteInferenceResponse) -> T,
     ): T {
         remoteRequests.ensureActive(requestGeneration)
         val client = when {
@@ -1302,12 +1307,14 @@ class OllamaViewModel(
         try {
             remoteRequests.ensureActive(requestGeneration)
             if (liveAttempt?.isCurrent?.invoke() == false) throw CancellationException("live answer stopped")
-            return call.execute().use { response ->
-                remoteRequests.ensureActive(requestGeneration)
+            return call.useInferenceResponse({ remoteRequests.ensureActive(requestGeneration) }) { response ->
+                val body = response.body?.let { RemoteInferenceResponse(it, responseBudget) }
                 if (response.isSuccessful) {
-                    return@use readResponse(response.body?.byteStream() ?: throw RemoteResponseException(RemoteResponseException.Reason.EMPTY_RESPONSE))
+                    return@useInferenceResponse readResponse(
+                        body ?: throw RemoteResponseException(RemoteResponseException.Reason.EMPTY_RESPONSE),
+                    )
                 }
-                val error = response.body?.string().orEmpty()
+                val error = body?.readText().orEmpty()
                 if (hasVideo && response.code in 400..499 &&
                     (error.contains("video input is not supported", ignoreCase = true) ||
                         error.contains("unsupported content[].type", ignoreCase = true) ||
