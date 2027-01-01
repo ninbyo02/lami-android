@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.util
 
+import io.github.ninbyo02.lami.branding.LamiNotificationIcons
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -27,7 +28,7 @@ class HtmlBrowserPlayerService : Service() {
         val stop = PendingIntent.getService(this, 0, Intent(this, javaClass).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val open = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("HTMLをブラウザで実行中")
+            .setSmallIcon(LamiNotificationIcons.smallIcon(this)).setContentTitle("HTMLをブラウザで実行中")
             .setContentText("実行を止めるにはブラウザのタブを閉じてください。終了すると再読み込みにはLAMIからの起動が必要です。")
             .setContentIntent(open).setOngoing(true)
             .addAction(Notification.Action.Builder(null, "終了", stop).build()).build()

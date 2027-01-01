@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.integration
 
+import io.github.ninbyo02.lami.branding.LamiNotificationIcons
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -75,7 +76,7 @@ class CpuBackgroundIntegrationService : Service() {
     }
     private fun writeResult(text: String) = File(filesDir, RESULT_FILE).writeText(text)
     private fun createChannel() { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL_ID, "Debug CPU integration", NotificationManager.IMPORTANCE_LOW)) }
-    private fun notification(): Notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, CHANNEL_ID).setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle("LAMI CPU integration test").setOngoing(true).build() else { @Suppress("DEPRECATION") Notification.Builder(this).setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle("LAMI CPU integration test").setOngoing(true).build() }
+    private fun notification(): Notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, CHANNEL_ID).setSmallIcon(LamiNotificationIcons.smallIcon(this)).setContentTitle("LAMI CPU integration test").setOngoing(true).build() else { @Suppress("DEPRECATION") Notification.Builder(this).setSmallIcon(LamiNotificationIcons.smallIcon(this)).setContentTitle("LAMI CPU integration test").setOngoing(true).build() }
     companion object {
         const val ACTION_RUN = "io.github.ninbyo02.lami.action.CPU_BACKGROUND_INTEGRATION"
         const val RESULT_FILE = "cpu_background_integration_result.txt"

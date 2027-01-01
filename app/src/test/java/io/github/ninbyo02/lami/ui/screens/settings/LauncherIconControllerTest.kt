@@ -1,6 +1,10 @@
 package io.github.ninbyo02.lami.ui.screens.settings
 
 import android.content.pm.PackageManager
+import io.github.ninbyo02.lami.branding.LauncherIcon
+import io.github.ninbyo02.lami.branding.LauncherIconBackend
+import io.github.ninbyo02.lami.branding.LauncherIconController
+import io.github.ninbyo02.lami.branding.LauncherIconState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -37,6 +41,20 @@ class LauncherIconControllerTest {
         assertEquals(LauncherIcon.ORIGIN, LauncherIconController(backend).selected())
         assertEquals(LauncherIcon.OFFICIAL, controller.select(LauncherIcon.OFFICIAL))
         assertEquals(LauncherIconState(true, false), backend.state())
+        assertEquals(2, backend.updates)
+    }
+
+    @Test fun syncsNotificationsOnlyAfterSelectionIsVerified() {
+        val backend = Backend(LauncherIconState(true, false))
+        val applied = mutableListOf<LauncherIcon>()
+        val controller = LauncherIconController(backend) { icon ->
+            assertEquals(icon, backend.state().selected)
+            applied.add(icon)
+        }
+        controller.select(LauncherIcon.ORIGIN)
+        controller.select(LauncherIcon.ORIGIN) // a retry can refresh notifications without changing aliases
+        controller.select(LauncherIcon.OFFICIAL)
+        assertEquals(listOf(LauncherIcon.ORIGIN, LauncherIcon.ORIGIN, LauncherIcon.OFFICIAL), applied)
         assertEquals(2, backend.updates)
     }
 

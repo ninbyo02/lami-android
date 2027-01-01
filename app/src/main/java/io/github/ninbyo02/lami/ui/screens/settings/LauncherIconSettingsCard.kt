@@ -28,6 +28,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.ninbyo02.lami.R
+import io.github.ninbyo02.lami.branding.LauncherIcon
+import io.github.ninbyo02.lami.branding.LauncherIconController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -49,7 +51,7 @@ internal fun LauncherIconSettingsCard() {
         ) {
             Text("アプリアイコン", style = MaterialTheme.typography.titleMedium)
             Text(
-                "ホーム画面・アプリ一覧のアイコンを選べます。",
+                "ホーム画面・アプリ一覧・通知欄のロゴを選べます。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -65,7 +67,7 @@ internal fun LauncherIconSettingsCard() {
                                 enabled = !busy,
                                 role = Role.RadioButton,
                                 onClick = {
-                                    if (!busy && selected != option) {
+                                    if (!busy && (selected != option || error)) {
                                         busy = true
                                         error = false
                                         scope.launch {
@@ -105,11 +107,11 @@ internal fun LauncherIconSettingsCard() {
                 }
             }
             if (error || selected == null) {
-                Text("アイコンの状態を確認できませんでした。もう一度選択してください。",
+                Text("アイコンの反映を確認できませんでした。もう一度選択してください。",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
             Text(
-                "ランチャーへの反映に時間がかかる場合があります。既存のホーム画面ショートカットは再追加が必要な場合があります。",
+                "反映に時間がかかる場合や、ホーム画面へ戻る場合があります。既存のショートカットは再追加が必要な場合があります。鳴動中のタイマー通知は次回から反映されます。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

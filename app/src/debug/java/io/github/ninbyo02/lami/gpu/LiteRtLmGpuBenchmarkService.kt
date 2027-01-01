@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.gpu
 
+import io.github.ninbyo02.lami.branding.LamiNotificationIcons
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -143,14 +144,14 @@ class LiteRtLmGpuBenchmarkService : Service() {
     private fun notification(): Notification =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.stat_notify_sync)
+                .setSmallIcon(LamiNotificationIcons.smallIcon(this))
                 .setContentTitle("Debug token benchmark")
                 .setOngoing(true)
                 .build()
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
-                .setSmallIcon(android.R.drawable.stat_notify_sync)
+                .setSmallIcon(LamiNotificationIcons.smallIcon(this))
                 .setContentTitle("Debug token benchmark")
                 .setOngoing(true)
                 .build()
