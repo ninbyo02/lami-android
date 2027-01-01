@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.assistant
 
+import io.github.ninbyo02.lami.branding.LamiNotificationIcons
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Notification
@@ -492,7 +493,7 @@ class LamiVoiceInteractionService : VoiceInteractionService() {
             Intent(this, LamiVoiceInteractionService::class.java).setAction(ACTION_STOP_LISTENING),
             PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(LamiNotificationIcons.smallIcon(this))
             .setContentTitle("ラミィが呼びかけを待っています")
             .setContentText(phrase)
             .setContentIntent(open)

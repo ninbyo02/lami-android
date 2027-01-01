@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.tts
 
+import io.github.ninbyo02.lami.branding.LamiNotificationIcons
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -26,7 +27,7 @@ class LamiNeuralVoiceDiagnosticService : Service() {
         manager.createNotificationChannel(NotificationChannel("lami_voice_probe", "LAMI voice test", NotificationManager.IMPORTANCE_LOW))
         val stop = PendingIntent.getService(this, 1, Intent(this, javaClass).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = Notification.Builder(this, "lami_voice_probe")
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(LamiNotificationIcons.smallIcon(this))
             .setContentTitle("LAMI voice test")
             .setContentText("Generating speech on this phone")
             .setOngoing(true)
