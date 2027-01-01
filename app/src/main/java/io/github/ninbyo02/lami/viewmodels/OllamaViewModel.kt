@@ -53,6 +53,7 @@ import io.github.ninbyo02.lami.ui.screens.home.LIVE_CONVERSATION_INSTRUCTIONS
 import io.github.ninbyo02.lami.ui.screens.home.liveConversationInstructions
 import io.github.ninbyo02.lami.ui.screens.settings.LocalModelRoutingSettings
 import io.github.ninbyo02.lami.ui.text.MarkdownStreamingMode
+import io.github.ninbyo02.lami.ui.text.previewOllamaMarkdown
 import io.github.ninbyo02.lami.ui.text.processEdgeGalleryCompatibleMarkdown
 import io.github.ninbyo02.lami.util.RuntimeFlags
 import io.github.ninbyo02.lami.util.RemoteChatAttachments
@@ -95,7 +96,6 @@ import org.json.JSONObject
 import org.json.JSONArray
 import java.io.IOException
 import java.net.URLEncoder
-import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 data class ModelInfo(
@@ -973,6 +973,7 @@ class OllamaViewModel(
                     codexHtmlManifest = streamingResult.codexHtmlManifest,
                     originalResponse = (streamingResult.originalResponse ?: streamingResult.text).takeUnless { it == finalText },
                     localWeatherMemory = (replyContext as? LocalReplyContext)?.turnMemory()?.encode(),
+                    preserveMarkdown = nativeChat != null,
                 )
                 if (!useCodex && activeRemoteProvider == RemoteProvider.LEMONADE && profile.unloadMode.delayMs != null) {
                     scheduleUnload = {
@@ -1046,10 +1047,21 @@ class OllamaViewModel(
         requestProgress: RemoteInferenceProgress,
         liveAttempt: LiveAnswerAttempt?,
     ): StreamingResult {
+        val progress = requestProgress.progress
         activeRemoteCall = call
         try {
             ensureRemoteRequestGenerationActive(requestGeneration)
-            return call.useInferenceResponse({ ensureRemoteRequestGenerationActive(requestGeneration) }) { response ->
+            val activeMarkdownStreamingMode = markdownStreamingMode
+            val source = StringBuilder()
+            val streamingUiUpdateIntervalMs = 80L
+            val priorityFlushChars = setOf('。', '、', '！', '？', '\n')
+            var lastPreviewAtMs = 0L
+            var latestFlushedText: String? = null
+            var finalChunk: StreamChunk? = null
+            var timeToFirstTokenMs: Long? = null
+            var assistantUpdateCount = 0
+
+            call.useInferenceResponse({ ensureRemoteRequestGenerationActive(requestGeneration) }) { response ->
                 val body = response.body?.let { RemoteInferenceResponse(it) }
                 if (!response.isSuccessful) {
                     throw remoteHttpResponseException(response.code, body?.readText())
@@ -1057,127 +1069,79 @@ class OllamaViewModel(
                 if (body == null || response.code == 204 || response.code == 205) {
                     throw RemoteResponseException(RemoteResponseException.Reason.EMPTY_RESPONSE)
                 }
-                readOllamaStreamingResponse(body, requestGeneration, requestProgress, liveAttempt)
+                while (true) {
+                    ensureRemoteRequestGenerationActive(requestGeneration)
+                    val rawLine = body.readLine() ?: break
+                    ensureRemoteRequestGenerationActive(requestGeneration)
+                    val line = rawLine.trim()
+                    if (line.isEmpty()) {
+                        continue
+                    }
+                    val chunk = parseStreamingChunk(line)
+                    if (!chunk.text.isNullOrEmpty() || !chunk.reasoningText.isNullOrEmpty()) {
+                        if (liveAttempt?.reportProgress() == false) throw CancellationException("live answer stopped")
+                    }
+                    chunk.decodeRate?.takeIf { it > 0.0 }?.let { progress.backendTokensPerSecond = it }
+                    if (shouldCaptureFirstAssistantToken(timeToFirstTokenMs, chunk.text)) {
+                        // assistant 本文の最初の非空トークン受信時刻をアプリ側で確定する。
+                        timeToFirstTokenMs = progress.elapsedMs(SystemClock.elapsedRealtime())
+                    }
+                    val chunkText = chunk.text
+                    if (!chunkText.isNullOrEmpty()) {
+                        source.append(chunkText)
+                        val nowMs = System.currentTimeMillis()
+                        val isIntervalElapsed = nowMs - lastPreviewAtMs >= streamingUiUpdateIntervalMs
+                        val endsWithPriorityChar = chunkText.last() in priorityFlushChars ||
+                            activeMarkdownStreamingMode == MarkdownStreamingMode.EDGE_GALLERY_COMPAT && source.endsWith("\\n")
+                        if (!chunk.done && (isIntervalElapsed || endsWithPriorityChar)) {
+                            lastPreviewAtMs = nowMs
+                            // Fence markers, indentation and escapes can span Ollama chunks.
+                            val preview = activeMarkdownStreamingMode.previewOllamaMarkdown(source.toString())
+                            if (preview.isNotBlank() && latestFlushedText != preview) {
+                                ensureRemoteRequestGenerationActive(requestGeneration)
+                                publishStreamingText(requestProgress, preview, liveAttempt = liveAttempt)
+                                assistantUpdateCount += 1
+                                latestFlushedText = preview
+                            }
+                        }
+                    }
+                    if (chunk.done) {
+                        progress.complete(SystemClock.elapsedRealtime())
+                        finalChunk = chunk
+                        break
+                    }
+                }
             }
+            if (finalChunk == null) {
+                throw RemoteResponseException(RemoteResponseException.Reason.INCOMPLETE_STREAM)
+            }
+            val originalResponse = source.toString()
+            val finalizedTextForPersist = when (activeMarkdownStreamingMode) {
+                MarkdownStreamingMode.LAMI_RECOVERY_V1 -> originalResponse
+                MarkdownStreamingMode.EDGE_GALLERY_COMPAT -> processEdgeGalleryCompatibleMarkdown(originalResponse)
+            }
+            if (finalizedTextForPersist.isBlank()) {
+                throw RemoteResponseException(RemoteResponseException.Reason.EMPTY_RESPONSE)
+            }
+            if (latestFlushedText != finalizedTextForPersist) {
+                ensureRemoteRequestGenerationActive(requestGeneration)
+                publishStreamingText(requestProgress, finalizedTextForPersist, liveAttempt = liveAttempt)
+                assistantUpdateCount += 1
+            }
+            return StreamingResult(
+                text = finalizedTextForPersist,
+                originalResponse = originalResponse.takeUnless { it == finalizedTextForPersist },
+                finalChunk = finalChunk,
+                timeToFirstTokenMs = timeToFirstTokenMs,
+                assistantUpdateCount = assistantUpdateCount,
+            )
         } catch (failure: IOException) {
             throw failure.toRemoteResponseException()
         } finally {
-            if (activeRemoteCall === call) activeRemoteCall = null
-        }
-    }
-
-    private fun readOllamaStreamingResponse(
-        body: RemoteInferenceResponse,
-        requestGeneration: Long,
-        requestProgress: RemoteInferenceProgress,
-        liveAttempt: LiveAnswerAttempt?,
-    ): StreamingResult {
-        val progress = requestProgress.progress
-        val activeMarkdownStreamingMode = markdownStreamingMode
-        val streamAssembler = when (activeMarkdownStreamingMode) {
-            MarkdownStreamingMode.LAMI_RECOVERY_V1 -> SafeMarkdownStreamAssembler()
-            MarkdownStreamingMode.EDGE_GALLERY_COMPAT -> null
-        }
-        val edgeGalleryTextBuilder = StringBuilder()
-        val originalResponse = StringBuilder()
-        var doneReceived = false
-        val streamingUiUpdateIntervalMs = 80L
-        val priorityFlushChars = setOf('。', '、', '！', '？', '\n')
-        var lastUiUpdateAtMs = 0L
-        var latestFlushedText: String? = null
-        var finalChunk: StreamChunk? = null
-        var timeToFirstTokenMs: Long? = null
-        var assistantUpdateCount = 0
-
-        while (true) {
-            ensureRemoteRequestGenerationActive(requestGeneration)
-            val rawLine = body.readLine() ?: break
-            ensureRemoteRequestGenerationActive(requestGeneration)
-            val line = rawLine.trim()
-            if (line.isEmpty()) {
-                continue
-            }
-            val chunk = parseStreamingChunk(line)
-            if (!chunk.text.isNullOrEmpty() || !chunk.reasoningText.isNullOrEmpty()) {
-                if (liveAttempt?.reportProgress() == false) throw CancellationException("live answer stopped")
-            }
-            chunk.decodeRate?.takeIf { it > 0.0 }?.let { progress.backendTokensPerSecond = it }
-            if (shouldCaptureFirstAssistantToken(timeToFirstTokenMs, chunk.text)) {
-                // assistant 本文の最初の非空トークン受信時刻をアプリ側で確定する。
-                timeToFirstTokenMs = progress.elapsedMs(SystemClock.elapsedRealtime())
-            }
-            val chunkText = chunk.text
-            if (chunkText != null) originalResponse.append(chunkText)
-            val shouldAppendChunk = when (activeMarkdownStreamingMode) {
-                MarkdownStreamingMode.LAMI_RECOVERY_V1 -> !chunkText.isNullOrBlank() ||
-                    (!latestFlushedText.isNullOrBlank() && chunkText?.any { it == '\n' || it == '\r' } == true)
-                MarkdownStreamingMode.EDGE_GALLERY_COMPAT -> !chunkText.isNullOrEmpty()
-            }
-            if (shouldAppendChunk && chunkText != null) {
-                val currentText = when (activeMarkdownStreamingMode) {
-                    // Streaming Markdown Recovery Engine v1: legacy safe markdown recovery path.
-                    MarkdownStreamingMode.LAMI_RECOVERY_V1 -> {
-                        val assembler = checkNotNull(streamAssembler)
-                        assembler.appendChunk(chunkText)
-                        assembler.buildDisplayText()
-                    }
-                    MarkdownStreamingMode.EDGE_GALLERY_COMPAT -> {
-                        edgeGalleryTextBuilder.append(processEdgeGalleryCompatibleMarkdown(chunkText))
-                        edgeGalleryTextBuilder.toString()
-                    }
-                }
-                val nowMs = System.currentTimeMillis()
-                val isIntervalElapsed = nowMs - lastUiUpdateAtMs >= streamingUiUpdateIntervalMs
-                val endsWithPriorityChar =
-                    chunkText.lastOrNull() in priorityFlushChars ||
-                        currentText.lastOrNull() in priorityFlushChars
-                if ((isIntervalElapsed || endsWithPriorityChar) && latestFlushedText != currentText) {
-                    ensureRemoteRequestGenerationActive(requestGeneration)
-                    publishStreamingText(requestProgress, currentText, liveAttempt = liveAttempt)
-                    assistantUpdateCount += 1
-                    lastUiUpdateAtMs = nowMs
-                    latestFlushedText = currentText
-                }
-            }
-            if (chunk.done) {
-                progress.complete(SystemClock.elapsedRealtime())
-                finalChunk = chunk
-                val currentText = when (activeMarkdownStreamingMode) {
-                    MarkdownStreamingMode.LAMI_RECOVERY_V1 -> checkNotNull(streamAssembler).buildDisplayText()
-                    MarkdownStreamingMode.EDGE_GALLERY_COMPAT -> edgeGalleryTextBuilder.toString()
-                }
-                if (currentText.isNotEmpty() && latestFlushedText != currentText) {
-                    publishStreamingText(requestProgress, currentText, liveAttempt = liveAttempt)
-                    assistantUpdateCount += 1
-                    latestFlushedText = currentText
-                }
-                doneReceived = true
-                break
+            if (activeRemoteCall === call) {
+                activeRemoteCall = null
             }
         }
-        if (!doneReceived) {
-            throw RemoteResponseException(RemoteResponseException.Reason.INCOMPLETE_STREAM)
-        }
-        val finalizedTextForPersist = when (activeMarkdownStreamingMode) {
-            // SafeMarkdownStreamAssembler の finalizeResult() は、保存に使ってよい最終本文を返す。
-            MarkdownStreamingMode.LAMI_RECOVERY_V1 -> checkNotNull(streamAssembler).finalizeResult()
-            MarkdownStreamingMode.EDGE_GALLERY_COMPAT -> edgeGalleryTextBuilder.toString().trim()
-        }
-        if (finalizedTextForPersist.isEmpty()) {
-            throw RemoteResponseException(RemoteResponseException.Reason.EMPTY_RESPONSE)
-        }
-        if (latestFlushedText != finalizedTextForPersist) {
-            ensureRemoteRequestGenerationActive(requestGeneration)
-            publishStreamingText(requestProgress, finalizedTextForPersist, liveAttempt = liveAttempt)
-            assistantUpdateCount += 1
-        }
-        return StreamingResult(
-            text = finalizedTextForPersist,
-            originalResponse = originalResponse.toString().trim().takeUnless { it == finalizedTextForPersist },
-            finalChunk = finalChunk,
-            timeToFirstTokenMs = timeToFirstTokenMs,
-            assistantUpdateCount = assistantUpdateCount,
-        )
     }
 
     private suspend fun collectOpenAiCompatibleStreamingResponse(
@@ -1573,422 +1537,6 @@ class OllamaViewModel(
         cancelScheduledLemonadeUnload()
         cancelRemoteRequest()
         super.onCleared()
-    }
-
-    private class SafeMarkdownStreamAssembler(
-        private val streamingCodePlaceholder: String = "コード生成中…",
-    ) {
-        companion object {
-            private const val PY_REPAIR_LOG_TAG = "PY_REPAIR"
-        }
-        private val confirmedText = StringBuilder()
-        private val pendingCodeBlock = StringBuilder()
-        private val pendingLine = StringBuilder()
-        private var insideCodeBlock = false
-
-        fun appendChunk(rawChunk: String) {
-            val normalizedChunk = normalizeChunk(rawChunk)
-            if (normalizedChunk.isEmpty()) return
-            pendingLine.append(normalizedChunk)
-            drainCompleteLines()
-            flushSafeInlineText()
-        }
-
-        fun buildDisplayText(): String {
-            if (!insideCodeBlock) return confirmedText.toString()
-            val base = confirmedText.toString().trimEnd('\n')
-            return if (base.isEmpty()) streamingCodePlaceholder else "$base\n$streamingCodePlaceholder"
-        }
-
-        fun finalizeResult(): String {
-            if (insideCodeBlock) {
-                if (pendingLine.isNotEmpty()) {
-                    pendingCodeBlock.append(pendingLine)
-                    pendingLine.clear()
-                }
-                if (pendingCodeBlock.isNotEmpty() && !pendingCodeBlock.endsWith("\n")) {
-                    pendingCodeBlock.append('\n')
-                }
-                pendingCodeBlock.append("```")
-                confirmedText.append(pendingCodeBlock)
-                pendingCodeBlock.clear()
-                insideCodeBlock = false
-            } else if (pendingLine.isNotEmpty()) {
-                confirmedText.append(pendingLine)
-                pendingLine.clear()
-            }
-            val preRepairText = confirmedText.toString()
-            val repairedText = repairPythonCodeBlocks(preRepairText)
-            Log.d(
-                PY_REPAIR_LOG_TAG,
-                "PY_REPAIR final: inputLength=${preRepairText.length}, outputLength=${repairedText.length}, " +
-                    "changed=${repairedText != preRepairText}",
-            )
-            return repairedText
-        }
-
-        private fun repairPythonCodeBlocks(markdown: String): String {
-            if (!markdown.contains("```")) return markdown
-            val lines = markdown.split('\n')
-            if (lines.isEmpty()) return markdown
-
-            val rebuilt = StringBuilder(markdown.length + 32)
-            var index = 0
-            while (index < lines.size) {
-                val pythonFenceMatch = resolvePythonFenceOpening(lines, index)
-                if (pythonFenceMatch == null) {
-                    val currentLine = lines[index]
-                    rebuilt.append(currentLine)
-                    if (index < lines.lastIndex) rebuilt.append('\n')
-                    index += 1
-                    continue
-                }
-                val currentLine = lines[index]
-                val openingFenceLine = if (pythonFenceMatch.fromBareFencePattern) {
-                    normalizeBarePythonFenceLine(currentLine)
-                } else {
-                    currentLine
-                }
-                rebuilt.append(openingFenceLine)
-                if (index < lines.lastIndex) rebuilt.append('\n')
-                index = pythonFenceMatch.bodyStartIndex
-
-                val bodyBuilder = StringBuilder()
-                while (index < lines.size && !isFenceLine(lines[index])) {
-                    bodyBuilder.append(lines[index])
-                    if (index < lines.lastIndex) bodyBuilder.append('\n')
-                    index += 1
-                }
-                rebuilt.append(repairPythonBlockBody(bodyBuilder.toString()))
-
-                if (index < lines.size) {
-                    rebuilt.append(lines[index])
-                    if (index < lines.lastIndex) rebuilt.append('\n')
-                    index += 1
-                }
-            }
-            return rebuilt.toString()
-        }
-
-        private data class PythonFenceMatch(
-            val bodyStartIndex: Int,
-            val fromBareFencePattern: Boolean,
-        )
-
-        private fun resolvePythonFenceOpening(lines: List<String>, index: Int): PythonFenceMatch? {
-            val currentLine = lines[index]
-            if (isPythonFenceOpeningLine(currentLine)) {
-                return PythonFenceMatch(bodyStartIndex = index + 1, fromBareFencePattern = false)
-            }
-            if (!isBareFenceLine(currentLine)) return null
-            val nextIndex = index + 1
-            if (nextIndex >= lines.size) return null
-            if (!isPythonLanguageOnlyLine(lines[nextIndex])) return null
-            return PythonFenceMatch(bodyStartIndex = nextIndex + 1, fromBareFencePattern = true)
-        }
-
-        private fun isPythonFenceOpeningLine(line: String): Boolean {
-            val withoutIndent = line.trimStart(' ', '\t')
-            if (!withoutIndent.startsWith("```")) return false
-            val rawSuffix = withoutIndent.removePrefix("```").trim()
-            if (rawSuffix.isEmpty()) return false
-            val languageToken = rawSuffix.substringBefore(' ').lowercase(Locale.ROOT)
-            return languageToken == "python" || languageToken == "py"
-        }
-
-        private fun isBareFenceLine(line: String): Boolean {
-            val withoutIndent = line.trimStart(' ', '\t')
-            if (!withoutIndent.startsWith("```")) return false
-            return withoutIndent.removePrefix("```").trim().isEmpty()
-        }
-
-        private fun isPythonLanguageOnlyLine(line: String): Boolean {
-            val trimmed = line.trim().lowercase(Locale.ROOT)
-            return trimmed == "python" || trimmed == "py"
-        }
-
-        private fun normalizeBarePythonFenceLine(line: String): String {
-            val withoutIndent = line.trimStart(' ', '\t')
-            val indentLength = line.length - withoutIndent.length
-            val indent = line.substring(0, indentLength)
-            return "${indent}```python"
-        }
-
-        private fun repairPythonBlockBody(body: String): String {
-            if (body.isEmpty()) return body
-            val lines = body.split('\n')
-            if (lines.isEmpty()) return body
-            val repairedLines = mutableListOf<String>()
-            var index = 0
-            while (index < lines.size) {
-                var line = lines[index]
-                val nextLine = lines.getOrNull(index + 1)
-                val splitResult = splitCommentFragmentAndCode(line)
-                line = splitResult.line
-                if (splitResult.extractedComment != null) {
-                    repairedLines.add(line)
-                    repairedLines.add(splitResult.extractedComment)
-                    index += 1
-                    continue
-                }
-                if (line.trimStart().startsWith("#")) {
-                    val merged = mergeCommentBlocks(lines, index)
-                    repairedLines.addAll(normalizeCommentLines(merged.comments))
-                    index = merged.nextIndex
-                    continue
-                }
-                val repairedLine = repairPythonCodeLine(line, nextLine)
-                repairedLines.add(repairedLine)
-                index += 1
-            }
-            return repairedLines.joinToString("\n")
-        }
-
-        private fun repairPythonCodeLine(line: String, nextLine: String?): String {
-            var repaired = line
-            repaired = repaired.replace(
-                Regex("^\\s*\\(([^)]{1,20})\\)([A-Za-z_][A-Za-z0-9_]*\\s*=.*)$"),
-                "# （$1）\n$2",
-            )
-            if (repaired.trimStart().startsWith("---") && repaired.contains("pygame.")) {
-                repaired = repaired.trimStart().removePrefix("---").trimStart()
-            }
-            repaired = repaired.replace(Regex("(?<!\\S)(import\\s+[\\w.]+)import\\s+"), "$1\nimport ")
-            repaired = repaired.replace(
-                Regex("(?<=[\\]\"'A-Za-z_0-9\\)])\\s*#\\s*(\\S.*)$"),
-                "\n# $1",
-            )
-            repaired = repaired.replace(
-                Regex("(\\b(?:True|False|None)\\b|\\d)([A-Za-z_][A-Za-z0-9_]*\\s*=)"),
-                "$1\n$2",
-            )
-            repaired = repaired.replace(
-                Regex("(?<=\\))(?=(?:[A-Za-z_][A-Za-z0-9_]*\\s*=|pygame\\.))"),
-                "\n",
-            )
-            repaired = repaired.replace(
-                Regex("(?<=\\])(for|if|while|with|return|pass|break|continue)\\b"),
-                "\n$1",
-            )
-            repaired = repaired.replace(
-                Regex("(?<=[^\\s=<>!])=(?=[^=\\s])"),
-                " = ",
-            )
-            repaired = repaired.replace(Regex("(?<=\\d),(?=\\d)"), ", ")
-            repaired = repaired.replace(Regex("(?<=\\S),(?=\\S)"), ", ")
-            if (nextLine != null && isCommentFragment(nextLine.trim())) {
-                repaired = repaired.replace(Regex("\\s+#\\s*$"), "")
-            }
-            return repaired
-        }
-
-        private data class MergedCommentResult(
-            val comments: List<String>,
-            val nextIndex: Int,
-        )
-
-        private data class SplitCommentCodeResult(
-            val line: String,
-            val extractedComment: String? = null,
-        )
-
-        private fun mergeCommentBlocks(lines: List<String>, startIndex: Int): MergedCommentResult {
-            val comments = mutableListOf<String>()
-            var index = startIndex
-            while (index < lines.size) {
-                val current = lines[index]
-                val trimmed = current.trim()
-                if (trimmed.isEmpty()) break
-                if (trimmed.startsWith("#")) {
-                    comments.add(current)
-                    index += 1
-                    continue
-                }
-                if (!isCommentFragment(trimmed)) break
-                comments.add("# $trimmed")
-                index += 1
-            }
-            return MergedCommentResult(comments = comments, nextIndex = index)
-        }
-
-        private fun splitCommentFragmentAndCode(line: String): SplitCommentCodeResult {
-            val trimmed = line.trimStart()
-            if (!trimmed.startsWith("#")) return SplitCommentCodeResult(line = line)
-            val match = Regex("^(\\s*#\\s*[^=]+?)([A-Za-z_][A-Za-z0-9_]*\\s*=.*)$").find(line)
-            if (match != null) {
-                val commentLine = normalizePlainComment(match.groupValues[1])
-                val codeLine = match.groupValues[2].trimStart()
-                return SplitCommentCodeResult(line = commentLine, extractedComment = codeLine)
-            }
-            return SplitCommentCodeResult(line = line)
-        }
-
-        private fun normalizeCommentLines(lines: List<String>): List<String> {
-            if (lines.isEmpty()) return lines
-            val rebuilt = mutableListOf<String>()
-            var index = 0
-            while (index < lines.size) {
-                val current = lines[index]
-                val trimmed = current.trim()
-                if (!trimmed.startsWith("#")) {
-                    rebuilt.add(current)
-                    index += 1
-                    continue
-                }
-                val rawContent = trimmed.removePrefix("#").trim()
-                if (rawContent.replace(" ", "").contains("パラメータ---パドル")) {
-                    rebuilt.add("# --- ゲームオブジェクトのパラメータ ---")
-                    rebuilt.add("# パドル（プレイヤー）")
-                    index += 1
-                    continue
-                }
-                if (!rawContent.contains("---") && isCommentFragment(rawContent)) {
-                    val mergedContent = StringBuilder(rawContent)
-                    var cursor = index + 1
-                    while (cursor < lines.size) {
-                        val nextContent = lines[cursor].trim().removePrefix("#").trim()
-                        if (nextContent.isEmpty() || nextContent.contains("---") || !isCommentFragment(nextContent)) break
-                        mergedContent.append(nextContent)
-                        cursor += 1
-                    }
-                    rebuilt.add(normalizePlainComment("# ${mergedContent.toString()}"))
-                    index = cursor
-                    continue
-                }
-                val normalized = if (trimmed.contains("---")) normalizeDashComment(current) else normalizePlainComment(current)
-                rebuilt.add(normalized)
-                index += 1
-            }
-            return rebuilt
-        }
-
-        private fun normalizeDashComment(line: String): String {
-            var normalized = line.replace(Regex("^(\\s*)#\\s*"), "$1# ")
-            normalized = normalized.replace(Regex("\\s*---\\s*"), " --- ")
-            normalized = normalized.replace(Regex("\\s{2,}"), " ").trimEnd()
-            if (!normalized.trimStart().startsWith("#")) {
-                normalized = "# ${normalized.trim()}"
-            }
-            return normalized
-        }
-
-        private fun normalizePlainComment(line: String): String {
-            val trimmed = line.trim()
-            val content = trimmed.removePrefix("#").trim()
-            val merged = content
-                .replace(Regex("\\s+"), " ")
-                .replace(Regex("\\(\\s*"), "（")
-                .replace(Regex("\\s*\\)"), "）")
-            return "# $merged"
-        }
-
-        private fun isCommentFragment(text: String): Boolean {
-            if (text.isEmpty()) return false
-            if (looksLikeCodeLine(text)) return false
-            if (text.length > 18) return false
-            return containsJapanese(text) || text.all { it == '-' || it.isWhitespace() }
-        }
-
-        private fun containsJapanese(text: String): Boolean {
-            return text.any {
-                Character.UnicodeBlock.of(it) == Character.UnicodeBlock.HIRAGANA ||
-                    Character.UnicodeBlock.of(it) == Character.UnicodeBlock.KATAKANA ||
-                    Character.UnicodeBlock.of(it) == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS
-            }
-        }
-
-        private fun looksLikeCodeLine(text: String): Boolean {
-            if (text.contains(Regex("[=\\[\\]{}():]"))) return true
-            if (text.startsWith("import ")) return true
-            if (text.startsWith("from ")) return true
-            if (text.startsWith("for ") || text.startsWith("if ") || text.startsWith("while ")) return true
-            return false
-        }
-
-        private fun drainCompleteLines() {
-            while (true) {
-                val newlineIndex = pendingLine.indexOf("\n")
-                if (newlineIndex < 0) break
-                val line = pendingLine.substring(0, newlineIndex)
-                pendingLine.delete(0, newlineIndex + 1)
-                appendLine(line, hasTrailingNewline = true)
-            }
-        }
-
-        private fun appendLine(line: String, hasTrailingNewline: Boolean) {
-            val isFence = isFenceLine(line)
-            if (!insideCodeBlock) {
-                if (isFence) {
-                    insideCodeBlock = true
-                    pendingCodeBlock.clear()
-                    pendingCodeBlock.append(normalizeOpeningFenceLine(line))
-                    if (hasTrailingNewline) pendingCodeBlock.append('\n')
-                    return
-                }
-                confirmedText.append(line)
-                if (hasTrailingNewline) confirmedText.append('\n')
-                return
-            }
-            pendingCodeBlock.append(line)
-            if (hasTrailingNewline) pendingCodeBlock.append('\n')
-            if (isFence) {
-                insideCodeBlock = false
-                confirmedText.append(pendingCodeBlock)
-                pendingCodeBlock.clear()
-            }
-        }
-
-        private fun flushSafeInlineText() {
-            if (insideCodeBlock || pendingLine.isEmpty()) return
-            val partialLine = pendingLine.toString()
-            if (isPossibleFencePrefix(partialLine)) return
-            confirmedText.append(partialLine)
-            pendingLine.clear()
-        }
-
-        private fun isFenceLine(line: String): Boolean {
-            val withoutIndent = line.trimStart(' ', '\t')
-            return withoutIndent.startsWith("```")
-        }
-
-        private fun normalizeOpeningFenceLine(line: String): String {
-            val withoutIndent = line.trimStart(' ', '\t')
-            if (!withoutIndent.startsWith("```")) return line
-            val indentLength = line.length - withoutIndent.length
-            val indent = line.substring(0, indentLength)
-            val rawSuffix = withoutIndent.removePrefix("```").trim()
-            if (rawSuffix.isEmpty()) return "${indent}```"
-            val languageToken = rawSuffix.substringBefore(' ')
-            val suffixRemainder = rawSuffix.removePrefix(languageToken).trimStart()
-            val normalizedLanguage = normalizeLanguageToken(languageToken)
-            return if (suffixRemainder.isEmpty()) {
-                "${indent}```$normalizedLanguage"
-            } else {
-                "${indent}```$normalizedLanguage $suffixRemainder"
-            }
-        }
-
-        private fun normalizeLanguageToken(token: String): String {
-            return when (token.lowercase(Locale.ROOT)) {
-                "kt" -> "kotlin"
-                "py" -> "python"
-                "js" -> "javascript"
-                "ts" -> "typescript"
-                "sh" -> "bash"
-                else -> token
-            }
-        }
-
-        private fun isPossibleFencePrefix(text: String): Boolean {
-            val trimmed = text.trimStart(' ', '\t')
-            return "```".startsWith(trimmed)
-        }
-
-        private fun normalizeChunk(chunk: String): String {
-            return chunk
-                .replace("\r\n", "\n")
-                .replace("\r", "\n")
-        }
     }
 
     private fun parseStreamingChunk(line: String): StreamChunk {

@@ -32,25 +32,57 @@ fun resolveEffectiveMarkdownStreamingMode(
 }
 
 fun processEdgeGalleryCompatibleMarkdown(text: String): String {
-    if (!text.contains("\\n")) return text
-    var fenceMarker: Char? = null
-    var fenceLength = 0
-    return text.split('\n').joinToString("\n") { line ->
-        val trimmed = line.trimStart()
-        val marker = trimmed.firstOrNull()?.takeIf { it == '`' || it == '~' }
-        val length = if (marker == null) 0 else trimmed.takeWhile { it == marker }.length
-        if (length >= 3 && fenceMarker == null) {
-            fenceMarker = marker
-            fenceLength = length
-            line
-        } else if (fenceMarker != null && marker == fenceMarker && length >= fenceLength && trimmed.drop(length).isBlank()) {
-            fenceMarker = null
-            line
-        } else if (fenceMarker != null) {
-            // In JavaScript/Python/regular expressions, \\n is source, not a display escape.
-            line
+    if (!text.contains("\\n") || isHtmlCode(lang = null, code = text)) return text
+    return buildString(text.length) {
+        var cursor = 0
+        for (fence in fencedMarkdownCodeRanges(text)) {
+            appendWithEscapedProseNewlines(text.substring(cursor, fence.start))
+            append(text, fence.start, fence.endExclusive)
+            cursor = fence.endExclusive
+        }
+        appendWithEscapedProseNewlines(text.substring(cursor))
+    }
+}
+
+internal fun MarkdownStreamingMode.previewOllamaMarkdown(text: String): String = when (this) {
+    MarkdownStreamingMode.LAMI_RECOVERY_V1 -> {
+        val lastFence = fencedMarkdownCodeRanges(text).lastOrNull()
+        if (lastFence == null || lastFence.isClosed) {
+            text
         } else {
-            line.replace("\\n", "\n")
+            val prefix = text.substring(0, lastFence.start)
+            prefix + "コード生成中…"
         }
     }
+    MarkdownStreamingMode.EDGE_GALLERY_COMPAT -> processEdgeGalleryCompatibleMarkdown(text)
+}
+
+private val inlineOrIndentedCode = Regex("""(?m)^(?: {4}|\t)[^\r\n]*|`+""")
+
+private fun StringBuilder.appendWithEscapedProseNewlines(text: String) {
+    var cursor = 0
+    var inlineMarkerLength = 0
+    for (marker in inlineOrIndentedCode.findAll(text)) {
+        val start = marker.range.first
+        val end = marker.range.last + 1
+        val backticks = marker.value.startsWith('`')
+        if (inlineMarkerLength > 0) {
+            if (backticks && marker.value.length == inlineMarkerLength) {
+                append(text, cursor, end)
+                cursor = end
+                inlineMarkerLength = 0
+            }
+        } else {
+            append(text.substring(cursor, start).replace("\\n", "\n"))
+            if (backticks) {
+                cursor = start
+                inlineMarkerLength = marker.value.length
+            } else {
+                append(text, start, end)
+                cursor = end
+            }
+        }
+    }
+    if (inlineMarkerLength > 0) append(text, cursor, text.length)
+    else append(text.substring(cursor).replace("\\n", "\n"))
 }

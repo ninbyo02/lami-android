@@ -4562,6 +4562,7 @@ internal fun Home(
         codexHtmlManifest: String? = null,
         originalResponse: String? = null,
         localWeatherMemory: String? = null,
+        preserveMarkdown: Boolean = false,
     ): Int? {
         val finalizedResponseForPersist = if (codexHtmlManifest != null) {
             response.trim()
@@ -4569,6 +4570,7 @@ internal fun Home(
             buildFinalizedStreamingResponseForPersist(
                 response = response,
                 markdownStreamingMode = markdownStreamingMode,
+                preserveMarkdown = preserveMarkdown,
                 onMarkdownRepair = {
                     if (BuildConfig.DEBUG) {
                         localStreamingUiMetricsForDev.recordMarkdownRepair()
@@ -4585,6 +4587,7 @@ internal fun Home(
         val existingId = assistantGenerationSessionController.messageIdForFinalization(
             chatId, assistantGenerationSessionController.ownedMessageId(streamingAssistantMessageId),
         )
+        val sourceResponse = originalResponse ?: response
         val result = assistantMessageLifecycleCoordinator.complete(
             existingMessageId = existingId,
             finalPayload = createAssistantMessage(
@@ -4597,7 +4600,7 @@ internal fun Home(
             ).copy(
                 localWeatherMemory = localWeatherMemory ?: replyContext?.turnMemory()?.encode(),
                 codexHtmlManifest = codexHtmlManifest,
-                originalResponse = (originalResponse ?: response).trim()
+                originalResponse = (if (preserveMarkdown) sourceResponse else sourceResponse.trim())
                     .takeUnless { it == finalizedResponseForPersist },
             ),
         )
@@ -4647,6 +4650,7 @@ internal fun Home(
         codexHtmlManifest: String? = null,
         originalResponse: String? = null,
         localWeatherMemory: String? = null,
+        preserveMarkdown: Boolean = false,
     ): Int? = streamingAssistantPersistMutex.withLock {
         if (imageRunLease != null && !imageRunLease.claimCompletion()) return@withLock null
         suspend fun persist() = finalizeStreamingAssistantMessage(
@@ -4660,6 +4664,7 @@ internal fun Home(
             codexHtmlManifest = codexHtmlManifest,
             originalResponse = originalResponse,
             localWeatherMemory = localWeatherMemory,
+            preserveMarkdown = preserveMarkdown,
         )
         val terminalMessageId = if (imageRunLease == null) persist() else imageRunLease.persistTerminal { persist() }
         releaseStreamingAssistantLifecycleOwnership(
@@ -5861,6 +5866,7 @@ internal fun Home(
                             codexHtmlManifest = success.codexHtmlManifest,
                             originalResponse = success.originalResponse,
                             localWeatherMemory = success.localWeatherMemory,
+                            preserveMarkdown = success.preserveMarkdown,
                         )
                         if (assistantId != null) {
                             streamingSpeechState.streamingSpeechStartedForMessageId = assistantId
@@ -15617,14 +15623,17 @@ internal fun normalizeStreamingPartialForRender(
 internal fun buildFinalizedStreamingResponseForPersist(
     response: String,
     markdownStreamingMode: MarkdownStreamingMode = MarkdownStreamingMode.DEFAULT,
+    preserveMarkdown: Boolean = false,
     onMarkdownRepair: (() -> Unit)? = null,
 ): String {
+    // Native Ollama replies already have their mode-specific formatting applied to the assembled stream.
+    if (preserveMarkdown) return response
     val normalizedFinalText = response.trim()
     val webSourcesStart = normalizedFinalText.indexOf(WEB_SEARCH_SOURCE_DELIMITER)
     if (webSourcesStart >= 0) {
         // These verified links are application data, not model Markdown for the recovery engine to rewrite.
         return buildFinalizedStreamingResponseForPersist(
-            normalizedFinalText.substring(0, webSourcesStart), markdownStreamingMode, onMarkdownRepair,
+            normalizedFinalText.substring(0, webSourcesStart), markdownStreamingMode, onMarkdownRepair = onMarkdownRepair,
         ) + normalizedFinalText.substring(webSourcesStart)
     }
     if (markdownStreamingMode == MarkdownStreamingMode.EDGE_GALLERY_COMPAT) {

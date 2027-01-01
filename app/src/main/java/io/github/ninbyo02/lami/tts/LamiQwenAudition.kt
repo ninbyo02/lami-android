@@ -28,6 +28,9 @@ internal const val QWEN_LAMI_GPU_VOICE_MODEL_ID = "qwen3-lami-cute-gpu"
 internal const val QWEN_LAMI_REALTIME_VOICE_MODEL_ID = "qwen3-lami-cute-realtime"
 
 internal interface LamiQwenRealtimeDiagnostics {
+    /** Enable collection before synthesis. Reading a snapshot does not enable collection. */
+    fun setAttemptDiagnosticsEnabled(enabled: Boolean)
+
     fun realtimeDiagnostics(includeAttempt: Boolean = false): JSONObject
 }
 
@@ -135,9 +138,14 @@ private class LamiQwenAuditionSession(
 ) : LamiResidentPcmSession, LamiQwenRealtimeDiagnostics {
     private val mutex = Mutex()
     private val cancellation = AtomicLong()
-    private var runtime: LamiQwenAuditionRuntime? = null
+    private val attemptDiagnostics = if (realtimeDirectory != null) LamiQwenAttemptDiagnostics() else null
+    @Volatile private var runtime: LamiQwenAuditionRuntime? = null
     private var closed = false
     private val earlyPcmEnabled: Boolean get() = realtimeDirectory != null || qwenEarlyPcmEnabled()
+
+    override fun setAttemptDiagnosticsEnabled(enabled: Boolean) {
+        attemptDiagnostics?.setEnabled(enabled)
+    }
 
     override fun realtimeDiagnostics(includeAttempt: Boolean): JSONObject = runtime?.realtimeDiagnostics(includeAttempt)
         ?: JSONObject().put("backend", "not_loaded")
@@ -297,9 +305,11 @@ private class LamiQwenAuditionSession(
 
     override fun cancel() {
         cancellation.incrementAndGet()
+        attemptDiagnostics?.setEnabled(false)
     }
 
     override suspend fun close() {
+        attemptDiagnostics?.close()
         cancel()
         withContext(Dispatchers.IO) {
             mutex.withLock {
@@ -340,7 +350,8 @@ private class LamiQwenAuditionSession(
             return LamiQwenAuditionRuntime.open(
                 directory = directory, openTalker = null, openPredictor = null,
                 loadWaveformDecoder = false, optimizePredictor = true,
-                realtimeAssets = LamiQwenRealtimeAssets.read(directory, realtime), checkActive = checkActive,
+                realtimeAssets = LamiQwenRealtimeAssets.read(directory, realtime),
+                attemptDiagnostics = attemptDiagnostics, checkActive = checkActive,
             )
         }
         if (gpuDirectory == null) return LamiQwenAuditionRuntime.open(directory, checkActive)

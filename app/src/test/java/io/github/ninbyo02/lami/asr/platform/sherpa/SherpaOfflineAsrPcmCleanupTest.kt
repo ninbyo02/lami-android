@@ -10,8 +10,7 @@ import org.junit.Assert.assertSame
 import org.junit.Test
 
 class SherpaOfflineAsrPcmCleanupTest {
-    private val buffer = ReusablePcmBuffer(maxSamples = 8)
-    private val pcm = buffer.acquire()
+    private val pcm = ShortArray(8)
     private val frame = Pcm16Frame(16_000, shortArrayOf(16_384, -8_192))
     private var normalized: FloatArray? = null
 
@@ -75,18 +74,25 @@ class SherpaOfflineAsrPcmCleanupTest {
         createStream: () -> Unit = {},
         decode: () -> String = { " transcript " },
     ) = SherpaOfflineAsrSession(
+        resources = OfflineSessionResources(
+            fingerprint = "model-fingerprint",
+            pcm = pcm,
+            recognizer = object : SherpaOfflineRecognizer {
+                override fun transcribe(samples: FloatArray): String {
+                    normalized = samples
+                    assertArrayEquals(floatArrayOf(0.5f, -0.25f), samples, 0.0f)
+                    assertArrayEquals(ShortArray(pcm.size), pcm)
+                    createStream()
+                    return decode()
+                }
+
+                override fun close() = Unit
+            },
+        ),
         modelId = "model",
         modelVersion = "1",
-        pcm = pcm,
-        releasePcm = buffer::release,
-        transcribe = { samples ->
-            normalized = samples
-            assertArrayEquals(floatArrayOf(0.5f, -0.25f), samples, 0.0f)
-            assertArrayEquals(ShortArray(pcm.size), pcm)
-            createStream()
-            decode()
-        },
         elapsedRealtime = { 1_000L },
+        releaseResources = OfflineSessionResources::close,
     )
 
     private fun assertPcmErased() {
