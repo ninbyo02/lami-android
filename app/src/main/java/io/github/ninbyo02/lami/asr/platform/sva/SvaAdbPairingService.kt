@@ -123,7 +123,7 @@ class SvaAdbPairingService : Service() {
     }
 
     private fun base(title: String, text: String, ongoing: Boolean): Notification.Builder =
-        Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_launcher_monochrome)
+        Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_notification_lami)
             .setContentTitle(title).setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
             .setOnlyAlertOnce(true).setOngoing(ongoing).setAutoCancel(!ongoing)
 

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="1024"
+    android:viewportHeight="1024">
+    <!-- Single source: assets/icons/lami.svg -->
+    <path
+        android:name="L"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M164 140 H276 V352.0 H380 V464.0 H164 Z" />
+    <path
+        android:name="A"
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M508 140 H860 V464.0 H748 V400 H620 V464.0 H508 Z M620 236 H748 V328 H620 Z" />
+    <path
+        android:name="M"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M164 560.0 H276.0 L392.0 660.0 L508.0 560.0 H620 V884 H508 V707.87236197 L392.0 807.87236197 L276 707.87236197 V884 H164 Z" />
+    <path
+        android:name="I"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M748 560.0 H860 V884 H748 Z" />
+</vector>
