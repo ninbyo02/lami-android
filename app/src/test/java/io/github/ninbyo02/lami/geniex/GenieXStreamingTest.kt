@@ -4,6 +4,7 @@ import com.geniex.sdk.bean.LlmStreamResult
 import com.geniex.sdk.bean.ProfilingData
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
@@ -16,6 +17,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GenieXStreamingTest {
+    @Test fun exceedingTheOutputBudgetStopsTheSdkProducer() = runBlocking {
+        var stopped = false
+        val budget = GenieXOutputBudget()
+        val result = runCatching {
+            consumeGenieXStream(flow {
+                emit(LlmStreamResult.Token("x".repeat(GenieXOutputBudget.MAX_CHUNK_CHARS + 1)))
+                awaitCancellation()
+            }, GENIEX_DEFAULT_MAX_OUTPUT_TOKENS, { stopped = true }, budget::recordChunk)
+        }
+        assertTrue(result.exceptionOrNull() is GenieXOutputLimitExceeded)
+        assertTrue(stopped)
+    }
+
     @Test fun sdkBurstLongerThanTheOldLimitDoesNotDropTokensWithASlowConsumer() = runBlocking {
         var stopped = false
         val output = StringBuilder()

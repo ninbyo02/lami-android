@@ -1,13 +1,16 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
 import io.github.ninbyo02.lami.db.entity.Message
+import io.github.ninbyo02.lami.geniex.GenieXRequestLimits
 import io.github.ninbyo02.lami.geniex.GenieXTurn
 import io.github.ninbyo02.lami.geniex.decodeGenieXTurns
 import io.github.ninbyo02.lami.geniex.toRequestJson
 import java.io.File
+import java.io.RandomAccessFile
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -22,8 +25,8 @@ class GenieXChatInputTest {
 
     @Test
     fun followUpRetainsTheMostRecentImageAndAudio() {
-        val image = temp.newFile("image.jpg")
-        val audio = temp.newFile("audio.wav")
+        val image = attachment("image.jpg")
+        val audio = attachment("audio.wav")
         val current = GenieXTurn("user", "What did it say?")
         val previous = mediaMessage(image, audio)
         val result = buildGenieXConversation(listOf(previous, reply), current, imageSupported = true, audioSupported = true)
@@ -35,7 +38,7 @@ class GenieXChatInputTest {
     @Test
     fun recordedVideoIsNeverReplayedAsAnImage() {
         val video = temp.newFile("recording.mp4")
-        val image = temp.newFile("image.jpg")
+        val image = attachment("image.jpg")
         val current = GenieXTurn("user", "Continue")
         val result = buildGenieXConversation(
             listOf(mediaMessage(video, image), reply),
@@ -48,8 +51,8 @@ class GenieXChatInputTest {
 
     @Test
     fun newAttachmentAndTextOnlyModelsDoNotResendOlderMedia() {
-        val image = temp.newFile("image.jpg")
-        val audio = temp.newFile("audio.mp3")
+        val image = attachment("image.jpg")
+        val audio = attachment("audio.mp3")
         val history = listOf(mediaMessage(image, audio), reply)
         val newImage = GenieXTurn("user", "Describe this", imagePath = image.absolutePath)
         val followUp = GenieXTurn("user", "Continue")
@@ -103,6 +106,32 @@ class GenieXChatInputTest {
     }
 
     @Test
+    fun longCurrentInputIsRejectedWithoutTruncatingIt() {
+        val current = GenieXTurn("user", "あ".repeat(GenieXRequestLimits.MAX_TURN_CHARS + 1))
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            buildGenieXProductConversation(emptyList(), current, false, false, current.text, false)
+        }
+        assertEquals(GenieXRequestLimits.TURN_SIZE_ERROR, failure.message)
+    }
+
+    @Test
+    fun mergedTurnsKeepTheSeparatorInsideTheHistoryBudget() {
+        val previous = Message(chatId = 1, message = "a".repeat(2_999), isSendbyMe = true)
+        val current = GenieXTurn("user", "b")
+        assertEquals(listOf(current), buildGenieXConversation(listOf(previous), current, false, false))
+    }
+
+    @Test
+    fun anOversizedOldAttachmentDoesNotPreventATextFollowUp() {
+        val image = temp.newFile("large.jpg")
+        RandomAccessFile(image, "rw").use { it.setLength(GenieXRequestLimits.MAX_IMAGE_BYTES + 1) }
+        val current = GenieXTurn("user", "Follow up")
+        val turns = buildGenieXConversation(listOf(mediaMessage(image), reply), current, true, false)
+        assertNull(turns.first().imagePath)
+        assertEquals(current, turns.last())
+    }
+
+    @Test
     fun ordinaryProductChatUsesSystemGuidanceAndPreservesHistoryAndUserMessage() {
         val first = Message(chatId = 1, message = "こんにちは", isSendbyMe = true)
         val current = GenieXTurn("user", "おはよう")
@@ -142,7 +171,7 @@ class GenieXChatInputTest {
         assertEquals(normal, buildGenieXProductConversation(emptyList(), current, false, false, null, false))
         assertEquals(liveConversationGenieXTurns(normal),
             buildGenieXProductConversation(emptyList(), current, false, false, null, true))
-        val image = temp.newFile("recent.jpg")
+        val image = attachment("recent.jpg")
         val history = listOf(mediaMessage(image), reply)
         val priorMedia = buildGenieXConversation(history, current, true, false)
         assertEquals(priorMedia, buildGenieXProductConversation(history, current, true, false, current.text, false))
@@ -152,6 +181,8 @@ class GenieXChatInputTest {
     }
 
     private val reply = Message(chatId = 1, message = "My answer", isSendbyMe = false)
+
+    private fun attachment(name: String): File = temp.newFile(name).apply { writeText("test attachment") }
 
     private fun mediaMessage(vararg files: File) = Message(
         chatId = 1, message = "Describe the attachments", isSendbyMe = true,

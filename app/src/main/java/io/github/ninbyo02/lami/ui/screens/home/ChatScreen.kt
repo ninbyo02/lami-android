@@ -212,6 +212,7 @@ import androidx.navigation.NavHostController
 import io.github.ninbyo02.lami.BuildConfig
 import io.github.ninbyo02.lami.geniex.GenieXClient
 import io.github.ninbyo02.lami.geniex.GenieXReply
+import io.github.ninbyo02.lami.geniex.GenieXRequestLimits
 import io.github.ninbyo02.lami.geniex.GenieXRoute
 import io.github.ninbyo02.lami.geniex.GenieXTurn
 import io.github.ninbyo02.lami.geniex.isLiteRtModelName
@@ -5013,6 +5014,11 @@ internal fun Home(
         historyText: String = text,
         canDeliverImageSearch: (() -> Boolean)? = null,
     ) {
+        if (route is LocalMediaSendRoute.GenieX && text.length > GenieXRequestLimits.MAX_TURN_CHARS) {
+            finishLiveConversationTurn(voiceQuestion)
+            coroutineScope.launch { snackbarHostState.showSnackbar(GenieXRequestLimits.TURN_SIZE_ERROR) }
+            return
+        }
         val imageRunLease = localImageRunCoordinator.begin(
             owner = coroutineScope, chatId = chatId,
             modelPath = (route as? LocalMediaSendRoute.LiteRtLm)?.route?.modelPath, backend = route,

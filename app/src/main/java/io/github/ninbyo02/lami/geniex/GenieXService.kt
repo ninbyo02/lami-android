@@ -20,7 +20,6 @@ import com.geniex.sdk.bean.SamplerConfig
 import com.geniex.sdk.bean.VlmChatMessage
 import com.geniex.sdk.bean.VlmContent
 import com.geniex.sdk.bean.VlmCreateInput
-import io.github.ninbyo02.lami.util.LocalChatVideoPreparer
 import java.io.Closeable
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -81,6 +80,10 @@ class GenieXService : Service() {
             maxOutputTokens: Int,
             callback: IGenieXCallback,
         ) {
+            if (history.length > GenieXRequestLimits.MAX_JSON_CHARS) {
+                notifyFailure(callback, GenieXRequestLimits.JSON_SIZE_ERROR)
+                return
+            }
             logGenieXTiming(requestId, "geniex_service_accepted")
             val gpuText = compute == ComputeTarget.GPU.value && projectorPath.isEmpty() && isGenieXGpuTextModel(modelPath)
             val matchingPreparation = if (residentOwnerId == 0L) null else when {
@@ -448,16 +451,21 @@ class GenieXService : Service() {
     ): GenieXReply {
         require(maxOutputTokens in 1..GENIEX_CHAT_MAX_OUTPUT_TOKENS)
         logGenieXTiming(requestId, "geniex_service_start")
+        val turns = decodeGenieXTurns(history)
+        val imagePaths = turns.flatMap { it.orderedImagePaths }
+        val audioPaths = turns.mapNotNull { it.audioPath }
+        for (path in imagePaths) {
+            val file = appFile(path, "chat_attachments")
+            require(file.length() in 1L..GenieXRequestLimits.MAX_IMAGE_BYTES) { GenieXRequestLimits.IMAGE_SIZE_ERROR }
+        }
+        for (path in audioPaths) {
+            val file = appFile(path, "chat_attachments")
+            require(file.length() in 1L..GenieXRequestLimits.MAX_AUDIO_BYTES.toLong()) { GenieXRequestLimits.AUDIO_SIZE_ERROR }
+        }
+        val imageCount = imagePaths.size
+        val audioCount = audioPaths.size
         val model = requireModel(modelPath, compute)
         val target = ComputeTarget.entries.single { it.value == compute }
-        val turns = decodeGenieXTurns(history)
-        require(turns.isNotEmpty() && turns.last().role == "user")
-        val imagePaths = turns.flatMap { it.orderedImagePaths }
-        val imageCount = imagePaths.size
-        val audioCount = turns.count { it.audioPath != null }
-        require(imageCount <= MAX_IMAGE_INPUTS && audioCount <= 1) {
-            "GenieX には画像を${MAX_IMAGE_INPUTS}件、音声を1件まで送れます"
-        }
         val hasMedia = imageCount > 0 || audioCount > 0
         val projector = projectorPath.takeIf { hasMedia && it.isNotBlank() }
             ?.let { appFile(it, "local_models/geniex") }
@@ -469,10 +477,6 @@ class GenieXService : Service() {
         val residentKey = if (residentOwnerId != 0L && (gpuText || npuResident)) {
             ResidentKey(residentOwnerId, ModelFile(model), projector?.let(::ModelFile), target)
         } else null
-        imagePaths.forEach { appFile(it, "chat_attachments") }
-        turns.forEach { turn ->
-            turn.audioPath?.let { appFile(it, "chat_attachments") }
-        }
         currentCoroutineContext().ensureActive()
         logGenieXTiming(requestId, "geniex_inputs_ready")
 
@@ -529,9 +533,12 @@ class GenieXService : Service() {
             }
             currentCoroutineContext().ensureActive()
             val output = StringBuilder()
+            val outputBudget = GenieXOutputBudget()
             val maxTokens = maxOutputTokens
             var firstToken = true
             val emit: suspend (String) -> Unit = { text ->
+                currentCoroutineContext().ensureActive()
+                outputBudget.recordChunk(text)
                 if (firstToken) {
                     firstToken = false
                     logGenieXTiming(requestId, "geniex_first_token")
@@ -629,7 +636,7 @@ class GenieXService : Service() {
             }
             throw cancelled
         } catch (failure: Throwable) {
-            val routedFailure = if (gpuText && failure !is RemoteException &&
+            val routedFailure = if (gpuText && failure !is RemoteException && failure !is GenieXOutputLimitExceeded &&
                 (failure is Exception || failure is LinkageError || failure is OutOfMemoryError)
             ) GpuTextBackendFailure(failure) else failure
             primaryFailure = routedFailure
@@ -663,7 +670,6 @@ class GenieXService : Service() {
 
     private companion object {
         const val TAG = "LamiGenieX"
-        const val MAX_IMAGE_INPUTS = LocalChatVideoPreparer.MAX_FRAMES
         const val LARGE_GPU_GGUF_BYTES = 4L * 1024 * 1024 * 1024
         const val RESIDENT_IDLE_TIMEOUT_MS = 40_000L
         const val TEXT_RESIDENT_IDLE_TIMEOUT_MS = 120_000L
