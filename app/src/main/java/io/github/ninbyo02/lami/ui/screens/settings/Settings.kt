@@ -458,6 +458,8 @@ fun Settings(
                     description = "テーマカラーなどの外観設定を変更できます",
                     modifier = Modifier.padding(bottom = 2.dp)
                 )
+                LauncherIconSettingsCard()
+                Spacer(modifier = Modifier.height(2.dp))
                 Card(
                     modifier = Modifier.fillMaxWidth()
                 ) {
