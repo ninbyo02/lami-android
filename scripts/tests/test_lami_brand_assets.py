@@ -126,22 +126,29 @@ class LamiOriginAssetsTest(unittest.TestCase):
             self.assertEqual(expected, dest.attrib)
 
     def test_all_notification_producers_use_brand_selection(self):
-        java = ROOT / "app/src/main/java"
-        producers = []
-        for path in java.rglob("*.kt"):
-            for line in path.read_text().splitlines():
-                if ".setSmallIcon(" not in line:
+        producers = set()
+        count = 0
+        for source_set in (ROOT / "app/src").iterdir():
+            if source_set.name.startswith(("test", "androidTest")):
+                continue
+            for path in (source_set / "java").rglob("*"):
+                if path.suffix not in (".kt", ".java"):
                     continue
-                if path.name == "LamiNotificationIcons.kt":
-                    continue
-                self.assertIn(".setSmallIcon(LamiNotificationIcons.smallIcon(", line, str(path))
-                producers.append(path.name)
-        self.assertEqual(set(producers), {
+                for line in path.read_text().splitlines():
+                    calls = line.count(".setSmallIcon(")
+                    if not calls or path.name == "LamiNotificationIcons.kt":
+                        continue
+                    self.assertEqual(calls, line.count(".setSmallIcon(LamiNotificationIcons.smallIcon("), str(path))
+                    producers.add(path.name)
+                    count += calls
+        self.assertEqual(producers, {
             "SvaAdbPairingService.kt", "BluetoothAssistStandbyService.kt",
             "JabraUsbButtonService.kt", "LamiVoiceInteractionService.kt", "ChatTimers.kt",
             "ScreenConversationService.kt", "HtmlBrowserPlayerService.kt",
+            "LiteRtLmGpuBenchmarkService.kt", "CpuBackgroundIntegrationService.kt",
+            "GenerationIntegrationTestService.kt", "LamiNeuralVoiceDiagnosticService.kt",
         })
-        self.assertEqual(len(producers), 8)
+        self.assertEqual(count, 15)
 
     def test_manifest_has_exclusive_default_and_unchanged_target(self):
         app = ET.parse(ROOT / "app/src/main/AndroidManifest.xml").getroot().find("application")

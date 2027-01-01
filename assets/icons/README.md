@@ -40,7 +40,7 @@ be re-added after migration or switching, depending on the launcher.
 
 The currently selected launcher alias also determines all LAMI-authored notification
 small icons, including voice standby, Bluetooth/USB, DSP pairing, timers/reminders,
-screen sharing and HTML execution. Android applies the system tint to the selected
+screen sharing and HTML execution, and the debug-only diagnostic/benchmark services. Android applies the system tint to the selected
 24dp transparent monochrome vector. The official asset is `ic_notification_lami.xml`;
 Origin reuses the exact archived monochrome paths in `ic_notification_lami_origin.xml`
 without the adaptive inset. The selection does not modify notification action
