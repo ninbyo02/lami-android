@@ -119,10 +119,11 @@ class SpeechQualityJobServiceTest {
                 }
             }))
             assertTrue(firstStarted.await(10, TimeUnit.SECONDS))
-            service.onStopJob(first)
-            assertEquals(0L, store.readRequired().runningUntil)
+            assertTrue(service.onStopJob(first))
+            assertEquals(100L, store.readRequired().runningUntil)
 
             assertTrue(service.startAudit(replacement, runPass = { store, _, _ ->
+                assertEquals(0L, SpeechQualityJobs.recoverInterruptedAudit(store).runningUntil)
                 store.update { it.runningUntil = 200 }
                 replacementStarted.countDown()
                 finishReplacement.await()
@@ -146,6 +147,7 @@ class SpeechQualityJobServiceTest {
 
     @Test fun rejectedContinuationRetainsPendingWorkAndAllowsTheNextJob() {
         val first = job("continuation")
+        val continued = CountDownLatch(1)
         var attempts = 0
         assertTrue(service.startAudit(first, runPass = { store, _, _ ->
             store.setCollectionEnabled(true)
@@ -153,13 +155,18 @@ class SpeechQualityJobServiceTest {
             store.update { it.runningUntil = 100 }
             true
         }, continueManual = { _, _ ->
-            SpeechQualityJobs.enqueueManual(service, first.extras) {
-                attempts++
-                JobScheduler.RESULT_FAILURE
+            try {
+                SpeechQualityJobs.enqueueManual(service, first.extras) {
+                    attempts++
+                    JobScheduler.RESULT_FAILURE
+                }
+            } finally {
+                continued.countDown()
             }
         }))
 
         awaitFinished(first, retry = false)
+        assertTrue(continued.await(10, TimeUnit.SECONDS))
         assertEquals(2, attempts)
         assertTrue(store.shouldResumeUserAudit())
         assertEquals(0L, store.readRequired().runningUntil)
