@@ -75,6 +75,7 @@ internal object Qairt244NpuOutputSanitizer {
         var naturalTextStarted = false
         var removedLeadingDrift = false
         var previousPlainLine: String? = null
+        var markdownDetected = false
         var codeBlockDetected = false
         var codeFenceCompleted = false
         val fences = fencedMarkdownCodeRanges(withoutTemplateTokens).iterator()
@@ -130,6 +131,7 @@ internal object Qairt244NpuOutputSanitizer {
                     continue
                 }
                 keptLines += outputLine
+                markdownDetected = true
                 naturalTextStarted = true
                 previousPlainLine = null
                 continue
@@ -169,6 +171,7 @@ internal object Qairt244NpuOutputSanitizer {
             val isMarkdown = markdownBlockMarker.containsMatchIn(trimmedAssistantText) ||
                 trimmedAssistantText.any { it == '`' || it == '|' } || "](" in trimmedAssistantText ||
                 assistantText.endsWith("  ")
+            markdownDetected = markdownDetected || isMarkdown
             if (!isMarkdown && !naturalTextStarted && isLeadingNonJapaneseDrift(trimmedAssistantText, promptEcho)) {
                 removedTemplateTokenCount += 1
                 removedLeadingDrift = true
@@ -186,7 +189,8 @@ internal object Qairt244NpuOutputSanitizer {
             naturalTextStarted = true
         }
 
-        val sanitizedBeforeJapaneseSpaceNormalization = keptLines.dropLastWhile(String::isBlank).joinToString("\n")
+        val formatted = keptLines.dropLastWhile(String::isBlank).joinToString("\n")
+        val sanitizedBeforeJapaneseSpaceNormalization = if (markdownDetected || codeBlockDetected) formatted else formatted.trim()
         val withoutLeadingPromptEcho = stripLeadingPromptEcho(sanitizedBeforeJapaneseSpaceNormalization, promptEcho)
         if (withoutLeadingPromptEcho != sanitizedBeforeJapaneseSpaceNormalization) removedPromptEcho = true
         val withoutConstrainedRepetition = collapseConstrainedRepeatedAnswer(
