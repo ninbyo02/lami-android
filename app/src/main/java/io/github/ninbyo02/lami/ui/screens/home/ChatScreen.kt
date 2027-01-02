@@ -18626,8 +18626,6 @@ private fun sanitizeLocalAssistantResponse(
             prompt = prompt,
         )
         .sanitizedOutput
-        .replace(Regex("\n{3,}"), "\n\n")
-        .trim()
     logLocalStreamingWhitespace(
         stage = "ChatScreen#sanitizeLocalAssistantResponse",
         raw = raw,
