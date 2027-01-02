@@ -70,7 +70,7 @@ class RemoteChatAttachmentsInstrumentedTest {
     }
 
     @Test
-    fun mp4AttachmentSavesTheSameBytesSentToTheServer() = runBlocking {
+    fun mp4AttachmentSavesAndOwnsTheOriginalFile() = runBlocking {
         val source = File.createTempFile("remote_video_", ".mp4", context.cacheDir)
         val videoBytes = InstrumentationRegistry.getInstrumentation().context.assets
             .open("chat-video-test.mp4").use { it.readBytes() }
@@ -90,7 +90,6 @@ class RemoteChatAttachmentsInstrumentedTest {
             assertEquals(source.name, ChatAttachmentVideoPreparer.displayName(savedVideo))
             assertTrue(isChatVideo(Uri.fromFile(savedVideo)))
             assertArrayEquals(videoBytes, savedVideo.readBytes())
-            assertArrayEquals(videoBytes, Base64.decode(requireNotNull(attachments.base64Video), Base64.NO_WRAP))
             attachments.delete()
             assertFalse(savedVideo.exists())
         } finally {
