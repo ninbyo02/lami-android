@@ -29,11 +29,16 @@ import org.json.JSONObject
  */
 internal class GenieXResidentSession(
     private val openEngine: suspend (File, ComputeTarget) -> Engine,
-    private val verifyModel: suspend (File, () -> Unit) -> Unit = Lfm3ModelPolicy::verify,
+    private val findModel: suspend (() -> Unit) -> Lfm3ModelPolicy.VerifiedModel?,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val nowMs: () -> Long = SystemClock::elapsedRealtime,
 ) {
-    constructor(context: Context) : this(openEngine = { model, compute -> SdkEngine.open(context, model, compute) })
+    constructor(context: Context) : this(
+        openEngine = { model, compute -> SdkEngine.open(context, model, compute) },
+        findModel = { checkStopped -> Lfm3ModelPolicy.reference.findModel(context, checkStopped) },
+    )
+
+    internal class MissingModelException : Exception()
 
     internal interface Engine : AutoCloseable {
         suspend fun reset()
@@ -83,16 +88,14 @@ internal class GenieXResidentSession(
     }
 
     private data class EngineKey(
-        val modelPath: String,
-        val modelLength: Long,
-        val modelModifiedMs: Long,
+        val file: File,
+        val version: Lfm3ModelPolicy.FileVersion,
         val compute: ComputeTarget,
     )
 
     private data class LoadedEngine(val key: EngineKey, val engine: Engine)
 
     suspend fun generate(
-        model: File,
         compute: ComputeTarget,
         turns: List<Turn>,
         maxTokens: Int,
@@ -106,16 +109,18 @@ internal class GenieXResidentSession(
             }
 
             checkStopped()
-            val key = EngineKey(model.canonicalPath, model.length(), model.lastModified(), compute)
+            val started = nowMs()
+            val model = findModel(::checkStopped)
+            checkStopped()
+            if (model == null) throw MissingModelException()
+            val key = EngineKey(model.file, model.version, compute)
             val reused = loaded?.key == key
             val loadMs = if (reused) 0L else {
-                val started = nowMs()
-                verifyModel(model, ::checkStopped)
-                checkStopped()
                 releaseEngine()
                 // Keep ownership of the handle even if cancellation races native creation.
                 withContext(NonCancellable) {
-                    loaded = LoadedEngine(key, openEngine(File(key.modelPath), compute))
+                    if (!model.isCurrent()) throw MissingModelException()
+                    loaded = LoadedEngine(key, openEngine(model.file, compute))
                 }
                 nowMs() - started
             }
@@ -123,6 +128,8 @@ internal class GenieXResidentSession(
             var streamCompleted = false
             try {
                 checkStopped()
+                // The SDK opens by path. Discard the session if that file changed during creation.
+                if (!model.isCurrent()) throw MissingModelException()
                 if (reused) engine.reset()
                 val stream = engine.stream(turns, maxTokens)
                 checkStopped()

@@ -3,6 +3,7 @@ package io.github.ninbyo02.lamigeniexprobe
 import com.geniex.sdk.bean.LlmStreamResult
 import com.geniex.sdk.bean.ProfilingData
 import java.io.File
+import java.nio.file.attribute.FileTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -178,14 +179,47 @@ class GenieXResidentSessionTest {
         assertFalse(session.generate().modelReused)
     }
 
+    @Test fun replacingAFileAtTheSamePathOpensTheVerifiedVersionAgain() = runTest {
+        val engine = FakeEngine()
+        var version = MODEL_VERSION
+        val session = session(engine, FakeEngine(), findModel = { verifiedModel(version) { version } })
+
+        assertFalse(session.generate().modelReused)
+        assertTrue(session.generate().modelReused)
+        version = version.copy(inode = 2)
+
+        assertFalse(session.generate().modelReused)
+        assertEquals(1, engine.closes)
+    }
+
+    @Test fun aModelChangedDuringNativeOpenIsDiscardedBeforeStreaming() = runTest {
+        val engine = FakeEngine().apply { answer = { error("An outdated session must not generate") } }
+        var version = MODEL_VERSION
+        val session = session(engine, FakeEngine(), findModel = { verifiedModel(version) { version } }) {
+            version = version.copy(inode = 2)
+        }
+
+        val failure = runCatching { session.generate() }.exceptionOrNull()
+        assertTrue(failure is GenieXResidentSession.MissingModelException)
+        assertEquals(1, engine.closes)
+        assertFalse(session.generate().modelReused)
+    }
+
     private fun Throwable?.diagnostics(): Sequence<Throwable> =
         generateSequence(this) { it.cause }.flatMap { sequenceOf(it) + it.suppressed.asSequence() }
 
-    private fun TestScope.session(vararg engines: FakeEngine): GenieXResidentSession {
+    private fun TestScope.session(
+        vararg engines: FakeEngine,
+        findModel: suspend (() -> Unit) -> Lfm3ModelPolicy.VerifiedModel? = { verifiedModel() },
+        onOpen: () -> Unit = {},
+    ): GenieXResidentSession {
         val available = engines.iterator()
         return GenieXResidentSession(
-            openEngine = { _, _ -> available.next() },
-            verifyModel = { _, _ -> },
+            openEngine = { _, _ ->
+                onOpen()
+                available.next()
+            },
+            findModel = findModel,
             dispatcher = StandardTestDispatcher(testScheduler),
             nowMs = { testScheduler.currentTime },
         )
@@ -194,7 +228,7 @@ class GenieXResidentSessionTest {
     private suspend fun GenieXResidentSession.generate(
         stop: CompletableDeferred<Unit> = CompletableDeferred(),
         onChunk: (String) -> Unit = {},
-    ) = generate(File("test-model.gguf"), ComputeTarget.CPU, listOf(TURN), 8, stop, onChunk)
+    ) = generate(ComputeTarget.CPU, listOf(TURN), 8, stop, onChunk)
 
     private class FakeEngine(
         private val stop: () -> Result<Unit> = { Result.success(Unit) },
@@ -226,9 +260,15 @@ class GenieXResidentSessionTest {
     }
 
     private companion object {
+        val MODEL_VERSION = FileTime.fromMillis(1_000).let { Lfm3ModelPolicy.FileVersion(1, 1, 10, it, it) }
         val TURN = GenieXResidentSession.Turn("user", "Short test prompt")
         val FINISHED = LlmStreamResult.Completed(ProfilingData(0.0, 0.0, 0.0, 0.0, 1, 1, 0.0, 0.0, 0, 0, "eos"))
 
         fun completedAnswer() = flowOf(LlmStreamResult.Token("next"), FINISHED)
+
+        fun verifiedModel(
+            version: Lfm3ModelPolicy.FileVersion = MODEL_VERSION,
+            currentVersion: () -> Lfm3ModelPolicy.FileVersion = { version },
+        ) = Lfm3ModelPolicy.VerifiedModel(File("test-model.gguf"), version, currentVersion)
     }
 }

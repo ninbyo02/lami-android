@@ -19,6 +19,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 
 class GenieXEngineService : Service() {
@@ -68,8 +69,7 @@ class GenieXEngineService : Service() {
         val death = IBinder.DeathRecipient { request.stop.complete(Unit) }
         val result = try {
             caller.linkToDeath(death, 0)
-            val model = Lfm3ModelPolicy.findModel(this) ?: throw MissingModelException()
-            Result.success(resident.generate(model, target, turns, maxTokens, request.stop) { chunk ->
+            Result.success(resident.generate(target, turns, maxTokens, request.stop) { chunk ->
                 callback.onToken(request.id, chunk)
             }.toMetricsJson().toString())
         } catch (error: Exception) {
@@ -91,15 +91,13 @@ class GenieXEngineService : Service() {
                         sendError(callback, request.id, "CANCELLED", "GenieX generation was stopped.")
                     }
                     is RemoteException -> Unit
-                    is MissingModelException ->
+                    is GenieXResidentSession.MissingModelException ->
                         sendError(callback, request.id, "MODEL_MISSING", "Import the LFM3 GGUF in LAMI GenieX Engine.")
                     else -> sendError(callback, request.id, "ENGINE_ERROR", error.javaClass.simpleName)
                 }
             },
         )
     }
-
-    private class MissingModelException : Exception()
 
     private suspend fun closeResident() {
         try {
@@ -119,7 +117,7 @@ class GenieXEngineService : Service() {
 
         override fun isModelReady(): Boolean {
             enforceBoundCaller()
-            return Lfm3ModelPolicy.findModel(this@GenieXEngineService) != null
+            return runBlocking { Lfm3ModelPolicy.reference.findModel(this@GenieXEngineService) != null }
         }
 
         override fun startGeneration(
