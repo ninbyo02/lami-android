@@ -338,7 +338,7 @@ class GenieXService : Service() {
         return file
     }
 
-    private fun requireModel(modelPath: String, compute: String): File {
+    private suspend fun requireModel(modelPath: String, compute: String): File {
         check(Process.is64Bit() && Build.SUPPORTED_64_BIT_ABIS.contains("arm64-v8a")) {
             "この端末では GenieX を使用できません"
         }
@@ -351,7 +351,7 @@ class GenieXService : Service() {
         return model
     }
 
-    private fun inspectProjector(model: File, projector: File): GgufProjectorCapabilities {
+    private suspend fun inspectProjector(model: File, projector: File): GgufProjectorCapabilities {
         require(projector.isGenieXProjectorFor(model)) {
             "モデル本体と mmproj の組み合わせが一致しません"
         }
