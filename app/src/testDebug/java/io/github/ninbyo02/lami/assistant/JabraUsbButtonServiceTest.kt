@@ -92,7 +92,7 @@ class JabraUsbButtonServiceTest {
             connection.releasing.countDown()
             check(connection.finishRelease.await(10, TimeUnit.SECONDS)) { "Release did not resume" }
             connection.record("release")
-            return true
+            return connection.releaseSucceeds
         }
 
         @Implementation
@@ -136,6 +136,7 @@ class JabraUsbButtonServiceTest {
         private val events: MutableList<String>,
         val failDescriptor: Boolean,
         val failRequest: Int?,
+        val releaseSucceeds: Boolean,
     ) {
         val reading = CountDownLatch(1)
         val returnFromRead = CountDownLatch(1)
@@ -210,8 +211,8 @@ class JabraUsbButtonServiceTest {
     }
 
     @Test
-    fun restartsAfterDetachedDeviceTimesOutAndIsReplaced() {
-        val first = connection("first")
+    fun restartsAfterDetachEvenWhenReleaseFailsAndUsbAddressIsReused() {
+        val first = connection("first", releaseSucceeds = false)
         val replacement = connection("replacement")
         val service = createService(first, replacement).get()
         val manager = service.getSystemService(UsbManager::class.java)
@@ -222,11 +223,29 @@ class JabraUsbButtonServiceTest {
         usb.removeUsbDevice(manager.deviceList.values.single())
         first.returnFromRead.countDown()
         await(first.releasing, "The detached interface was not released")
-        usb.addOrUpdateUsbDevice(jabraDevice("/dev/bus/usb/001/003"), true)
+        usb.addOrUpdateUsbDevice(jabraDevice(), true)
         start(service, 2)
 
         assertRestartAfterRelease(first, replacement)
         assertFalse(shadowOf(service).isStoppedBySelf)
+        assertDiagnostic(service, "Stopped: USB disconnected")
+    }
+
+    @Test
+    fun reportsReleaseFailureWhileDeviceRemainsAttached() {
+        val first = connection("first", releaseSucceeds = false)
+        val service = createService(first).get()
+        start(service, 1)
+        await(first.reading, "The reader did not start")
+
+        stop(service, 2)
+        first.finishRelease.countDown()
+        first.returnFromRead.countDown()
+
+        finishReaderTasks()
+        assertEquals(0L, first.closed.count)
+        assertEquals(2, shadowOf(service).stopSelfResultId)
+        assertDiagnostic(service, "Stopped: HID release failed")
     }
 
     @Test
@@ -287,8 +306,12 @@ class JabraUsbButtonServiceTest {
         }
     }
 
-    private fun connection(name: String, failDescriptor: Boolean = false, failRequest: Int? = null) =
-        TestConnection(name, events, failDescriptor, failRequest).also { connections.add(it) }
+    private fun connection(
+        name: String,
+        failDescriptor: Boolean = false,
+        failRequest: Int? = null,
+        releaseSucceeds: Boolean = true,
+    ) = TestConnection(name, events, failDescriptor, failRequest, releaseSucceeds).also { connections.add(it) }
 
     private fun createService(vararg usbConnections: TestConnection): ServiceController<JabraUsbButtonService> {
         val controller = Robolectric.buildService(JabraUsbButtonService::class.java).create()
@@ -326,6 +349,11 @@ class JabraUsbButtonServiceTest {
         assertTrue(message, latch.await(5, TimeUnit.SECONDS))
     }
 
+    private fun assertDiagnostic(service: JabraUsbButtonService, message: String) {
+        val diagnostics = ButtonDiagnosticLog.forFile(service, "jabra-usb-buttons.txt").snapshot()
+        assertTrue("Missing diagnostic: $message", diagnostics.any { it.endsWith(" $message") })
+    }
+
     private fun finishReaderTasks() {
         val executor = ReflectionHelpers.getStaticField<ExecutorService>(JabraUsbButtonService::class.java, "usbExecutor")
         executor.submit {}.get(5, TimeUnit.SECONDS)
@@ -338,7 +366,7 @@ class JabraUsbButtonServiceTest {
         )
     }
 
-    private fun jabraDevice(name: String = "/dev/bus/usb/001/002"): UsbDevice {
+    private fun jabraDevice(): UsbDevice {
         val endpoint = ReflectionHelpers.callConstructor(
             UsbEndpoint::class.java, from(Int::class.java, 0x81),
             from(Int::class.java, UsbConstants.USB_ENDPOINT_XFER_INT),
@@ -351,7 +379,7 @@ class JabraUsbButtonServiceTest {
         )
         ReflectionHelpers.setField(intf, "mEndpoints", arrayOf(endpoint))
         return Shadow.newInstanceOf(UsbDevice::class.java).apply {
-            ReflectionHelpers.setField(this, "mName", name)
+            ReflectionHelpers.setField(this, "mName", "/dev/bus/usb/001/002")
             ReflectionHelpers.setField(this, "mVendorId", 0x0b0e)
             ReflectionHelpers.setField(this, "mProductId", 0x2e41)
             ReflectionHelpers.setField(this, "mInterfaces", arrayOf(intf))

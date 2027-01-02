@@ -153,6 +153,7 @@ class JabraUsbButtonService : Service() {
 
         val inputs = ArrayList<UsbRequest>(2)
         var claimed = false
+        var readFailed = false
         val connection = checkNotNull(manager.openDevice(target)) { "USB open failed" }
         try {
             claimed = connection.claimInterface(intf, true)
@@ -202,6 +203,9 @@ class JabraUsbButtonService : Service() {
                 check(AssistantSystemSettings.isSelected(this)) { "Default assistant changed: restoring system HID" }
                 for (key in decoder.decode(bytes)) dispatch(key)
             }
+        } catch (error: Exception) {
+            readFailed = true
+            throw error
         } finally {
             current.running = false
             try {
@@ -211,7 +215,13 @@ class JabraUsbButtonService : Service() {
                     runCatching { input.close() }
                         .onFailure { record("USB request close failed: ${it.message}") }
                 }
-                if (claimed) check(connection.releaseInterface(intf)) { "HID release failed" }
+                if (claimed) {
+                    val released = connection.releaseInterface(intf)
+                    // Report a release error only when the read succeeded and the device is still attached.
+                    check(released || readFailed || target.deviceName !in manager.deviceList) {
+                        "HID release failed"
+                    }
+                }
             } finally {
                 connection.close()
             }
