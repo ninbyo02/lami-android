@@ -3,6 +3,11 @@ package io.github.ninbyo02.lami.data
 import android.content.Context
 import android.os.Parcelable
 import com.google.gson.Gson
+import com.google.gson.GsonBuilder
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.google.gson.JsonPrimitive
+import com.google.gson.Strictness
 import kotlinx.parcelize.IgnoredOnParcel
 import kotlinx.parcelize.Parcelize
 import kotlin.math.roundToInt
@@ -168,8 +173,9 @@ data class SpriteSheetConfig(
         if (frameWidth <= 0 || frameHeight <= 0) {
             return "frameWidth と frameHeight は1以上の整数にしてください"
         }
-        if (boxes.size != frameCount) {
-            return "boxes の数は rows×cols (${rows * cols}) と一致させてください"
+        val expectedFrameCount = rows.toLong() * cols
+        if (boxes.size.toLong() != expectedFrameCount) {
+            return "boxes の数は rows×cols ($expectedFrameCount) と一致させてください"
         }
         val frameIndexRangeMessage = "frameIndex は 1..${frameCount} または 0..${frameCount - 1} の範囲にしてください"
         boxes.forEach { box ->
@@ -270,6 +276,7 @@ data class SpriteSheetConfig(
 
     companion object {
         private const val DEFAULT_ASSET_PATH = "sprite_default_settings.json"
+        private val strictGson = GsonBuilder().setStrictness(Strictness.STRICT).create()
 
         private val LEGACY_SAFE_FALLBACK: SpriteSheetConfig = SpriteSheetConfig(
             rows = 3,
@@ -296,14 +303,78 @@ data class SpriteSheetConfig(
 
         fun default3x3(): SpriteSheetConfig = DEFAULT
 
-        fun fromJson(json: String, gson: Gson = Gson()): SpriteSheetConfig? {
+        fun fromJson(json: String, gson: Gson = strictGson): SpriteSheetConfig? {
             return try {
-                // Gson may bypass the constructor. Recalculate the derived frame count.
-                gson.fromJson(json, SpriteSheetConfig::class.java)?.copy()
+                val sheet = strictGson.fromJson(json, JsonObject::class.java) ?: return null
+                val boxes = requireNotNull(sheet.getAsJsonArray("boxes")).map { element ->
+                    val box = element.asJsonObject
+                    BoxPosition(
+                        frameIndex = box.requiredInt("frameIndex"),
+                        x = box.requiredInt("x"),
+                        y = box.requiredInt("y"),
+                        width = box.requiredInt("width"),
+                        height = box.requiredInt("height"),
+                    )
+                }
+                // Older files may include frameCount. The constructor derives it from the grid.
+                SpriteSheetConfig(
+                    rows = sheet.requiredInt("rows"),
+                    cols = sheet.requiredInt("cols"),
+                    frameWidth = sheet.requiredInt("frameWidth"),
+                    frameHeight = sheet.requiredInt("frameHeight"),
+                    boxes = boxes,
+                    insertionEnabled = gson.fromJson(sheet.get("insertionEnabled"), Boolean::class.javaObjectType)
+                        ?: false,
+                    faceCrop = sheet.readOptionalObject("faceCrop") { crop ->
+                        SpriteFaceCrop(crop.requiredInt("sizePx"), crop.readOffsets())
+                    },
+                    mouthFrames = sheet.readOptionalObject("mouthFrames") { it.readMouthFrames(gson) },
+                    mouthMode = gson.fromJson(sheet.get("mouthMode"), SpriteMouthMode::class.java),
+                    mouthCrop = sheet.readOptionalObject("mouthCrop") { crop ->
+                        SpriteMouthCrop(crop.requiredInt("widthPx"), crop.requiredInt("heightPx"), crop.readOffsets())
+                    },
+                    muteMask = gson.fromJson(sheet.get("muteMask"), SpriteMuteMaskConfig::class.java),
+                ).takeIf { it.validateNormalGeometry() == null }
             } catch (ex: RuntimeException) {
                 null
             }
         }
+
+        private fun JsonObject.optionalValue(name: String): JsonElement? = get(name)?.takeUnless { it.isJsonNull }
+
+        private fun <T> JsonObject.readOptionalObject(name: String, decode: (JsonObject) -> T): T? {
+            val value = optionalValue(name) ?: return null
+            return try {
+                decode(value.asJsonObject)
+            } catch (ex: RuntimeException) {
+                null
+            }
+        }
+
+        private fun JsonObject.requiredInt(name: String): Int = requireNotNull(get(name)).asExactInt()
+
+        private fun JsonElement.asExactInt(): Int {
+            require(this is JsonPrimitive && isNumber)
+            return asBigDecimal.intValueExact()
+        }
+
+        private fun JsonObject.readOffsets(): List<SpriteFaceOffset> =
+            requireNotNull(getAsJsonArray("offsets")).map { element ->
+                val offset = element.asJsonObject
+                SpriteFaceOffset(offset.requiredInt("x"), offset.requiredInt("y"))
+            }
+
+        private fun JsonObject.readMouthFrames(gson: Gson): SpriteMouthFrames = SpriteMouthFrames(
+            closed = requiredInt("closed"),
+            small = requiredInt("small"),
+            open = requiredInt("open"),
+            vowelFrames = gson.fromJson(get("vowelFrames"), SpriteVowelFrames::class.java),
+            vowelSyncEnabled = gson.fromJson(get("vowelSyncEnabled"), Boolean::class.javaObjectType) ?: false,
+            permittedFrames = optionalValue("permittedFrames")?.asJsonArray?.mapNotNull { element ->
+                element.takeUnless { it.isJsonNull }?.asExactInt()
+            },
+            requiresCropReview = gson.fromJson(get("requiresCropReview"), Boolean::class.javaObjectType) ?: false,
+        )
 
         private fun loadDefaultFromAssets(): SpriteSheetConfig? {
             val applicationContext = resolveApplicationContext() ?: return null
