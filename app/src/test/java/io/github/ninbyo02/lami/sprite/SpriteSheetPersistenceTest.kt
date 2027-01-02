@@ -1,6 +1,9 @@
 package io.github.ninbyo02.lami.sprite
 
 import com.google.gson.Gson
+import com.google.gson.JsonArray
+import com.google.gson.JsonNull
+import com.google.gson.JsonObject
 import io.github.ninbyo02.lami.data.BoxPosition
 import io.github.ninbyo02.lami.data.JapaneseVowel
 import io.github.ninbyo02.lami.data.SpriteFaceCrop
@@ -92,6 +95,54 @@ class SpriteSheetPersistenceTest {
         assertNull(config.mouthFrames)
         assertEquals(config.boxes, config.displayBoxes(true))
     }
+
+    @Test fun malformedJsonDoesNotProduceAConfig() {
+        val valid = singleFrameJson().toString()
+        val invalidInputs = listOf("{", "[]", valid + "{}", valid.replace("\"rows\":", "rows:"))
+        invalidInputs.forEach { json -> assertNull(json, SpriteSheetConfig.fromJson(json)) }
+    }
+
+    @Test fun missingAndInvalidRequiredGeometryDoesNotProduceAConfig() {
+        val invalidInputs = listOf(
+            singleFrameJson().apply { remove("frameWidth") },
+            singleFrameJson().apply { add("boxes", JsonNull.INSTANCE) },
+            singleFrameJson().apply { getAsJsonArray("boxes").set(0, JsonNull.INSTANCE) },
+            singleFrameJson().apply { getAsJsonArray("boxes")[0].asJsonObject.remove("x") },
+            singleFrameJson().apply { getAsJsonArray("boxes")[0].asJsonObject.add("y", JsonNull.INSTANCE) },
+            singleFrameJson().apply { getAsJsonArray("boxes")[0].asJsonObject.addProperty("width", 4.5) },
+            singleFrameJson().apply {
+                addProperty("rows", Int.MAX_VALUE)
+                addProperty("cols", Int.MAX_VALUE)
+            },
+        )
+        invalidInputs.forEach { json -> assertNull(json.toString(), SpriteSheetConfig.fromJson(json.toString())) }
+    }
+
+    @Test fun storedFrameCountDoesNotOverrideTheGrid() {
+        val json = singleFrameJson().apply { addProperty("frameCount", 99) }
+        val config = requireNotNull(SpriteSheetConfig.fromJson(json.toString()))
+        assertEquals(1, config.frameCount)
+        assertEquals(listOf(BoxPosition(0, 0, 0, 8, 12)), config.normalize().boxes)
+    }
+
+    @Test fun incompleteMouthCropFallsBackWithoutLosingTheSavedGeometry() {
+        val json = singleFrameJson().apply {
+            addProperty("mouthMode", "region")
+            add("mouthCrop", JsonObject().apply {
+                addProperty("widthPx", 4)
+                addProperty("heightPx", 4)
+                add("offsets", JsonArray().apply { add(JsonNull.INSTANCE) })
+            })
+        }
+        val config = requireNotNull(SpriteSheetConfig.fromJson(json.toString())).normalize()
+        assertEquals(listOf(BoxPosition(0, 0, 0, 8, 12)), config.boxes)
+        assertNull(config.mouthCrop)
+        assertEquals(SpriteMouthMode.STATE_ANIMATION, config.mouthMode)
+    }
+
+    private fun singleFrameJson() = Gson().toJsonTree(
+        SpriteSheetConfig(1, 1, 8, 12, listOf(BoxPosition(0, 0, 0, 8, 12))),
+    ).asJsonObject
 
     @Test fun invalidOptionalFieldsFallBackWithoutDiscardingNormalFrames() {
         val normal = requireNotNull(SpriteSheetConfig.default3x3().centeredGrid(576, 576))

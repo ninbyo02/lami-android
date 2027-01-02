@@ -107,6 +107,25 @@ class ModelOwnedChatTemplateTest {
     }
 
     @Test
+    fun `shared sanitizer preserves scripts and spaces in code and quotations`() {
+        val response = """
+            > 引用した日本語한국어
+
+            表記は `日本語العربية と 日 本` です。
+
+            ```python
+            print("日本語한국어と日本語русский")
+            print("日 本")
+            ```
+        """.trimIndent()
+
+        val result = LocalInferenceResponseSanitizer.sanitize(response, "多言語の例を示して")
+
+        assertEquals(response, result.sanitizedOutput)
+        assertFalse(result.sanitizerApplied)
+    }
+
+    @Test
     fun `shared sanitizer removes a leading role delimiter from a compact answer`() {
         listOf(": 青", "：赤").forEach { rawOutput ->
             val result = LocalInferenceResponseSanitizer.sanitize(

@@ -16,7 +16,6 @@ internal class RemoteChatAttachments private constructor(
     val audioFile: File?,
     val base64Audio: String?,
     val videoFile: File?,
-    val base64Video: String?,
     val includesExtractedVideoAudio: Boolean,
 ) {
     val savedUriStrings: List<String>
@@ -64,10 +63,9 @@ internal class RemoteChatAttachments private constructor(
                         null
                     }
                     val base64Audio = extractedAudio ?: audioFile?.let { Base64.encodeToString(it.readBytes(), Base64.NO_WRAP) }
-                    val base64Video = videoFile?.let { Base64.encodeToString(it.readBytes(), Base64.NO_WRAP) }
                     currentCoroutineContext().ensureActive()
                     RemoteChatAttachments(
-                        imageFiles, base64Images, audioFile, base64Audio, videoFile, base64Video,
+                        imageFiles, base64Images, audioFile, base64Audio, videoFile,
                         includesExtractedVideoAudio = extractedAudio != null,
                     )
                 }
