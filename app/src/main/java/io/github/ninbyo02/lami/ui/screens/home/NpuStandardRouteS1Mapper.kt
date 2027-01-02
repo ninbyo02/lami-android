@@ -1,5 +1,7 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import io.github.ninbyo02.lami.ui.text.maskMarkdownLiterals
+
 internal data class NpuStandardRouteS1RawResult(
     val status: String = "",
     val result: String = "",
@@ -142,20 +144,23 @@ internal object NpuStandardRouteS1Mapper {
     }
 }
 
-internal fun hasNpuStandardRouteRawRoleContamination(rawOutput: String): Boolean {
-    if (rawOutput.isBlank()) return false
-    return NPU_STANDARD_ROUTE_RAW_ROLE_MARKERS.any { marker ->
-        rawOutput.contains(marker, ignoreCase = marker.first().code < 128)
+internal fun hasNpuStandardRouteRawRoleContamination(rawOutput: String): Boolean =
+    containsRawRoleMarker(rawOutput) && containsRawRoleMarker(maskMarkdownLiterals(rawOutput))
+
+private fun containsRawRoleMarker(prose: String): Boolean =
+    NPU_STANDARD_ROUTE_RAW_ROLE_MARKERS.any { marker ->
+        prose.contains(marker, ignoreCase = marker.first().code < 128)
     }
-}
 
 internal fun hasUnsafeNpuStandardRouteRawRoleContamination(
     rawOutput: String,
     sanitizedOutput: String,
     inputPrompt: String = "",
 ): Boolean {
-    if (!hasNpuStandardRouteRawRoleContamination(rawOutput)) return false
-    val userTurnMarker = NPU_STANDARD_ROUTE_PLAIN_USER_TURN_MARKER.find(rawOutput)
+    if (!containsRawRoleMarker(rawOutput)) return false
+    val rawProse = maskMarkdownLiterals(rawOutput)
+    if (!containsRawRoleMarker(rawProse)) return false
+    val userTurnMarker = NPU_STANDARD_ROUTE_PLAIN_USER_TURN_MARKER.find(rawProse)
     val sanitizedMatchesSafePrefix = userTurnMarker != null &&
         rawOutput.substring(0, userTurnMarker.range.first).trim() == sanitizedOutput.trim()
     val qualityCandidatePassed = sanitizedMatchesSafePrefix &&
@@ -168,7 +173,7 @@ internal fun hasUnsafeNpuStandardRouteRawRoleContamination(
 }
 
 private val NPU_STANDARD_ROUTE_PLAIN_USER_TURN_MARKER = Regex(
-    """(?im)(?:^|\n)\s*(?:ユーザー|User)\s*[:：]""",
+    """(?im)^[ \t]*(?:ユーザー|User)[ \t]*[:：]""",
 )
 
 private val NPU_STANDARD_ROUTE_RAW_ROLE_MARKERS = listOf(
