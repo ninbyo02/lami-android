@@ -45,6 +45,31 @@ class WakeWordInputBatcherTest {
     }
 
     @Test
+    fun `quiet input is grouped without changing PCM order or losing its decoder position`() {
+        WakeWordInputBatcher(2).use { batcher ->
+            val first = FloatArray(320)
+            batcher.append(first); batcher.onDecoded(1)
+            batcher.append(first); batcher.onDecoded(0)
+            batcher.append(first); batcher.onDecoded(1)
+
+            val frames = List(8) { index -> FloatArray(320) { index.toFloat() } }
+            frames.take(7).forEach { assertNull(batcher.append(it, quiet = true)) }
+            val input = batcher.append(frames.last(), quiet = true)!!
+            assertArrayEquals(frames.flatMap { it.asList() }.toFloatArray(), input, 0f)
+            assertEquals(6 * 320, batcher.bufferedSamplesAfterHit(decodeSteps = 1))
+            batcher.onDecoded(4)
+            assertFalse(batcher.hasPendingAudio)
+
+            frames.take(3).forEach { assertNull(batcher.append(it, quiet = true)) }
+            val flush = batcher.append(frames[3], quiet = false)!!
+            assertArrayEquals(frames.take(4).flatMap { it.asList() }.toFloatArray(), flush, 0f)
+            batcher.onDecoded(2)
+            assertNull(batcher.append(first))
+            assertArrayEquals(first + first, batcher.append(first)!!, 0f)
+        }
+    }
+
+    @Test
     fun `reset discards a partial batch and observes boundaries again`() {
         val batcher = WakeWordInputBatcher(2)
         val frame = FloatArray(320) { -0.25f }

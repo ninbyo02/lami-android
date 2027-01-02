@@ -1,6 +1,11 @@
 package io.github.ninbyo02.lami.asr.platform.sva
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.wifi.WifiManager
 import android.os.Binder
 import android.os.IBinder
 import android.os.SystemClock
@@ -10,13 +15,14 @@ import io.github.ninbyo02.lami.sva.adb.LocalAdbDiscovery
 import java.security.SecureRandom
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -36,11 +42,8 @@ internal object SvaLocalShell {
 
     private val lock = Any()
     private val launcher = Mutex()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var pending: Pending? = null
     @Volatile private var session: Session? = null
-    private var lastAutomaticAttempt = -AUTOMATIC_RETRY_MILLIS
-    private var automaticAttemptInFlight = false
 
     fun binder(): IBinder? = session?.binder?.takeIf { it.isBinderAlive }
 
@@ -118,35 +121,55 @@ internal object SvaLocalShell {
         }
     }
 
-    /** Retry while handset wake standby needs the paired service. Once the
-     * Binder is alive, there is no periodic work during DSP standby. */
+    /** Discover the paired service only while handset standby needs it and Wi-Fi is connected. */
     suspend fun maintainAutomaticConnection(context: Context, canConnect: () -> Boolean) {
         val app = context.applicationContext
-        while (paired(app) && binder() == null) {
-            if (canConnect()) requestAutomaticStart(app)
-            delay(AUTOMATIC_RETRY_MILLIS)
+        if (binder() != null || !paired(app)) return
+        val wifi = app.getSystemService(WifiManager::class.java)
+        wifiAvailability(app).collectLatest { available ->
+            if (!available) return@collectLatest
+            // The radio can already be off when ConnectivityManager still reports
+            // its previous Wi-Fi network during teardown.
+            while (wifi.isWifiEnabled && paired(app) && binder() == null) {
+                val nextAttempt = SystemClock.elapsedRealtime() + AUTOMATIC_RETRY_MILLIS
+                if (canConnect()) {
+                    Log.d("LamiSva", "local_shell_auto_start")
+                    try {
+                        start(app)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        Log.w("LamiSva", "local_shell_auto_start_failed", failure)
+                    } catch (failure: LinkageError) {
+                        Log.w("LamiSva", "local_adb_unavailable", failure)
+                    }
+                }
+                if (binder() != null) break
+                delay((nextAttempt - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+            }
         }
     }
 
-    private fun requestAutomaticStart(context: Context) {
-        if (binder() != null || !paired(context)) return
-        synchronized(lock) {
-            val now = SystemClock.elapsedRealtime()
-            if (automaticAttemptInFlight || now - lastAutomaticAttempt < AUTOMATIC_RETRY_MILLIS) return
-            lastAutomaticAttempt = now
-            automaticAttemptInFlight = true
+    private fun wifiAvailability(context: Context) = callbackFlow {
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        // Local wireless debugging works on Wi-Fi without internet access, even
+        // when cellular is Android's default network.
+        val request = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build()
+        val networks = mutableSetOf<Network>()
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                networks.add(network)
+                trySend(true)
+            }
+
+            override fun onLost(network: Network) {
+                networks.remove(network)
+                trySend(networks.isNotEmpty())
+            }
         }
-        val app = context.applicationContext
-        scope.launch {
-            // The Settings.Global wireless-debugging flag is not a public app
-            // API. Discover and authenticate against the actual local listener.
-            try { start(app) }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { Log.w("LamiSva", "local_shell_auto_start_failed", failure) }
-            catch (failure: LinkageError) { Log.w("LamiSva", "local_adb_unavailable", failure) }
-            finally { synchronized(lock) { automaticAttemptInFlight = false } }
-        }
-    }
+        manager.registerNetworkCallback(request, callback)
+        awaitClose { manager.unregisterNetworkCallback(callback) }
+    }.distinctUntilChanged()
 
     fun discard(binder: IBinder) {
         val old = remove(binder) ?: return

@@ -47,7 +47,7 @@ internal class SvaStandbyRecovery {
     }
 }
 
-/** Allow a recovery attempt only after enough quiet audio has reached the CPU keyword decoder. */
+/** Allow a recovery attempt only after enough quiet audio from the CPU microphone. */
 internal class SvaQuietRetry(private val canRetry: () -> Boolean) {
     private var quietSamples = 0
 
