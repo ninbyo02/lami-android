@@ -6,6 +6,7 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -18,30 +19,37 @@ internal object ChatAttachmentImagePreparer {
         context: Context,
         attachmentUris: List<Uri>,
         persistent: Boolean = false,
-    ): List<File> = withContext(Dispatchers.IO) {
-        require(attachmentUris.size <= MAX_ATTACHMENTS) { "Too many attachment images" }
-        if (attachmentUris.isEmpty()) return@withContext emptyList()
-        val directory = attachmentDirectory(context, persistent)
+    ): List<File> {
         val files = mutableListOf<File>()
         try {
-            attachmentUris.forEach { uri ->
-                currentCoroutineContext().ensureActive()
-                val bitmap = decodeScaled(context, uri, MAX_LONG_EDGE_PX)
-                try {
+            return withContext(Dispatchers.IO) {
+                require(attachmentUris.size <= MAX_ATTACHMENTS) { "Too many attachment images" }
+                if (attachmentUris.isEmpty()) return@withContext emptyList()
+                val directory = attachmentDirectory(context, persistent)
+                attachmentUris.forEach { uri ->
                     currentCoroutineContext().ensureActive()
-                    val file = File.createTempFile("att_", ".jpg", directory)
-                    files += file
-                    file.outputStream().use { output ->
-                        check(bitmap.compress(Bitmap.CompressFormat.JPEG, 85, output)) { "Image encoding failed" }
+                    val bitmap = decodeScaled(context, uri, MAX_LONG_EDGE_PX)
+                    try {
+                        currentCoroutineContext().ensureActive()
+                        val file = File.createTempFile("att_", ".jpg", directory)
+                        files += file
+                        file.outputStream().use { output ->
+                            check(bitmap.compress(Bitmap.CompressFormat.JPEG, 85, output)) { "Image encoding failed" }
+                        }
+                    } finally {
+                        bitmap.recycle()
                     }
-                } finally {
-                    bitmap.recycle()
+                }
+                currentCoroutineContext().ensureActive()
+                files.toList()
+            }
+        } catch (failure: Throwable) {
+            // Cancellation can discard the IO result before the caller receives the files.
+            if (files.isNotEmpty()) {
+                withContext(NonCancellable) {
+                    withContext(Dispatchers.IO) { files.forEach(File::delete) }
                 }
             }
-            currentCoroutineContext().ensureActive()
-            files.toList()
-        } catch (failure: Throwable) {
-            files.forEach(File::delete)
             throw failure
         }
     }
