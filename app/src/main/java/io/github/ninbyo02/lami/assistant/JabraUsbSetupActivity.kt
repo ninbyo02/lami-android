@@ -137,6 +137,7 @@ class JabraUsbSetupActivity : Activity() {
         val buttonStatus = when (value) {
             "Connected" -> "ボタン待機中"
             "Connecting" -> "ボタン待機を開始しています"
+            JabraUsbButtonService.STATUS_PAUSED_FOR_AUDIO -> "音声モードが戻るまでボタン待機を一時停止中"
             "Stopping" -> "ボタン待機を停止しています"
             "Waiting for USB permission" -> "USB利用許可を待っています"
             "USB permission denied" -> "USB利用が許可されませんでした"
@@ -148,7 +149,8 @@ class JabraUsbSetupActivity : Activity() {
             else "\n中央ボタン：LAMI起動"
         } else ""
         status.text = "$usbStatus\n$buttonStatus$centerStatus"
-        val waiting = value.startsWith("Connected") || value == "Connecting"
+        val waiting = value.startsWith("Connected") || value == "Connecting" ||
+            value == JabraUsbButtonService.STATUS_PAUSED_FOR_AUDIO
         connectButton.isEnabled = target != null && !waiting && !permissionPending
         disconnectButton.isEnabled = waiting || value == "Stopping"
     }
