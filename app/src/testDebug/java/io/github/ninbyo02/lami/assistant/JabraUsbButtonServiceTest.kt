@@ -211,6 +211,85 @@ class JabraUsbButtonServiceTest {
     }
 
     @Test
+    fun resumesAfterAudioModeReturnsToNormal() {
+        val first = connection("first")
+        val replacement = connection("replacement")
+        val service = createService(first, replacement).get()
+        val audio = service.getSystemService(AudioManager::class.java)
+        start(service, 1)
+        pauseForAudioMode(first, audio)
+
+        assertFalse(events.contains("replacement: open"))
+        assertFalse(shadowOf(service).isStoppedBySelf)
+        audio.mode = AudioManager.MODE_NORMAL
+        shadowOf(Looper.getMainLooper()).idle()
+
+        await(replacement.reading, "The reader did not resume when audio returned to normal")
+        assertTrue(events.indexOf("first: close") < events.indexOf("replacement: open"))
+        assertDiagnostic(service, "Paused for audio mode; system HID restored")
+        assertDiagnostic(service, "Resuming after audio mode returned to normal")
+    }
+
+    @Test
+    fun normalAudioModeDuringReleaseDoesNotOpenUsbUntilCleanupCompletes() {
+        val first = connection("first")
+        val replacement = connection("replacement")
+        val service = createService(first, replacement).get()
+        val audio = service.getSystemService(AudioManager::class.java)
+        start(service, 1)
+        await(first.reading, "The first reader did not start")
+        audio.mode = AudioManager.MODE_IN_COMMUNICATION
+        first.returnFromRead.countDown()
+        await(first.releasing, "The first reader did not relinquish HID")
+
+        audio.mode = AudioManager.MODE_NORMAL
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertRestartAfterRelease(first, replacement)
+    }
+
+    @Test
+    fun manualStopWhilePausedPreventsAutomaticResume() {
+        val first = connection("first")
+        val replacement = connection("replacement")
+        val service = createService(first, replacement).get()
+        val audio = service.getSystemService(AudioManager::class.java)
+        start(service, 1)
+        pauseForAudioMode(first, audio)
+
+        stop(service, 2)
+        audio.mode = AudioManager.MODE_NORMAL
+        finishReaderTasks()
+
+        assertFalse(events.contains("replacement: open"))
+        assertEquals(2, shadowOf(service).stopSelfResultId)
+    }
+
+    @Test
+    fun detachingWhilePausedRequiresANewStartEvenIfUsbAddressIsReused() {
+        val first = connection("first")
+        val replacement = connection("replacement")
+        val service = createService(first, replacement).get()
+        val audio = service.getSystemService(AudioManager::class.java)
+        val manager = service.getSystemService(UsbManager::class.java)
+        val device = manager.deviceList.values.single()
+        start(service, 1)
+        pauseForAudioMode(first, audio)
+
+        val usb = shadowOf(manager)
+        usb.removeUsbDevice(device)
+        service.sendBroadcast(Intent(UsbManager.ACTION_USB_DEVICE_DETACHED).putExtra(UsbManager.EXTRA_DEVICE, device))
+        shadowOf(Looper.getMainLooper()).idle()
+        usb.addOrUpdateUsbDevice(jabraDevice(), true)
+        audio.mode = AudioManager.MODE_NORMAL
+        finishReaderTasks()
+
+        assertFalse(events.contains("replacement: open"))
+        assertEquals(1, shadowOf(service).stopSelfResultId)
+        assertDiagnostic(service, "Stopped: USB disconnected")
+    }
+
+    @Test
     fun restartsAfterDetachEvenWhenReleaseFailsAndUsbAddressIsReused() {
         val first = connection("first", releaseSucceeds = false)
         val replacement = connection("replacement")
@@ -343,6 +422,21 @@ class JabraUsbButtonServiceTest {
         )
         assertTrue(events.indexOf("${first.name}: close") < events.indexOf("${replacement.name}: open"))
         shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun pauseForAudioMode(connection: TestConnection, audio: AudioManager) {
+        await(connection.reading, "The reader did not start")
+        audio.mode = AudioManager.MODE_IN_COMMUNICATION
+        shadowOf(Looper.getMainLooper()).idle()
+        connection.finishRelease.countDown()
+        connection.returnFromRead.countDown()
+        await(connection.closed, "The reader kept the interface during communication")
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (JabraUsbButtonService.statusText != JabraUsbButtonService.STATUS_PAUSED_FOR_AUDIO &&
+            System.nanoTime() < deadline) {
+            Thread.sleep(5)
+        }
+        assertEquals(JabraUsbButtonService.STATUS_PAUSED_FOR_AUDIO, JabraUsbButtonService.statusText)
     }
 
     private fun await(latch: CountDownLatch, message: String) {

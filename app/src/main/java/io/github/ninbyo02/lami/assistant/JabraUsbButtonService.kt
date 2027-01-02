@@ -5,10 +5,13 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.content.ComponentName
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.hardware.usb.UsbConstants
+import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.hardware.usb.UsbRequest
 import android.media.AudioManager
@@ -22,12 +25,16 @@ import java.io.FileDescriptor
 import java.io.PrintWriter
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import kotlin.math.roundToInt
 
 /** Explicit opt-in for the verified Jabra HID interface; never claims USB audio. */
 class JabraUsbButtonService : Service() {
     private val audio by lazy { getSystemService(AudioManager::class.java) }
+    private val usbManager by lazy { getSystemService(UsbManager::class.java) }
+    private val notifications by lazy { getSystemService(NotificationManager::class.java) }
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile private var reader: UsbReader? = null
     private var latestStartId = 0
@@ -39,10 +46,63 @@ class JabraUsbButtonService : Service() {
     private var lastVolumeCommandAtMs = -1L
     private val downTimes = mutableMapOf<Int, Long>()
     private val consumed = mutableSetOf<Int>()
+    private var modeListenerRegistered = false
+    private val modeListener = AudioManager.OnModeChangedListener { mode -> reader?.onAudioModeChanged(mode) }
+    private val detachReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java) ?: return
+            reader?.takeIf { it.deviceName == device.deviceName }?.onDetach()
+        }
+    }
 
     private class UsbReader {
         @Volatile var running = true
+            private set
         @Volatile var thread: Thread? = null
+        @Volatile var deviceName: String? = null
+        @Volatile var detached = false
+            private set
+        @Volatile private var pauseRequested = false
+        private val audioModeSignal = Semaphore(0)
+        val readRequested get() = running && !pauseRequested
+
+        fun canRead(mode: Int): Boolean {
+            if (mode != AudioManager.MODE_NORMAL) pauseRequested = true
+            return readRequested
+        }
+
+        fun onAudioModeChanged(mode: Int) {
+            if (mode != AudioManager.MODE_NORMAL) pauseRequested = true
+            audioModeSignal.release()
+        }
+
+        fun onDetach() {
+            detached = true
+            stop()
+        }
+
+        fun stop() {
+            running = false
+            audioModeSignal.release()
+        }
+
+        fun awaitNormalMode(audio: AudioManager, checkDevice: () -> Unit) {
+            while (running && audio.mode != AudioManager.MODE_NORMAL) {
+                checkDevice()
+                audioModeSignal.tryAcquire(1, TimeUnit.SECONDS)
+                audioModeSignal.drainPermits()
+            }
+            pauseRequested = false
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        registerReceiver(detachReceiver, IntentFilter(UsbManager.ACTION_USB_DEVICE_DETACHED), RECEIVER_NOT_EXPORTED)
+        // The reader also checks the current mode, including on platforms without this callback.
+        modeListenerRegistered = runCatching { audio.addOnModeChangedListener(mainExecutor, modeListener) }
+            .onFailure { record("Audio mode callback unavailable: ${it.javaClass.simpleName}") }
+            .isSuccess
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -69,27 +129,15 @@ class JabraUsbButtonService : Service() {
         if (current == null) {
             stopSelfResult(startId)
         } else {
-            current.running = false
+            current.stop()
         }
     }
 
     private fun startReader() {
         if (reader?.running == true) return
-        val notifications = getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(NotificationChannel(
             CHANNEL, "Jabra USB", NotificationManager.IMPORTANCE_LOW))
-        val stop = PendingIntent.getService(this, 2,
-            Intent(this, javaClass).setAction(ACTION_STOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val setup = PendingIntent.getActivity(this, 3,
-            Intent(this, JabraUsbSetupActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        startForeground(42, Notification.Builder(this, CHANNEL)
-            .setSmallIcon(LamiNotificationIcons.smallIcon(this))
-            .setContentTitle("LAMI Jabra USB")
-            .setContentText("ボタン待機中")
-            .setContentIntent(setup).setOngoing(true)
-            .addAction(Notification.Action.Builder(null, "待機を停止", stop).build()).build(),
+        startForeground(NOTIFICATION_ID, buttonNotification("ボタン待機中"),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
 
         val next = UsbReader()
@@ -99,7 +147,7 @@ class JabraUsbButtonService : Service() {
             try {
                 if (next.running) readButtons(next)
             } finally {
-                next.running = false
+                next.stop()
                 next.thread = null
                 mainHandler.post {
                     if (reader === next) {
@@ -111,61 +159,111 @@ class JabraUsbButtonService : Service() {
         }
     }
 
-    private fun readButtons(current: UsbReader) {
-        statusText = "Connecting"
-        try {
-            readUsbButtons(current)
-            record("Disconnected; system HID restored")
-            statusText = "Disconnected"
-        } catch (error: Exception) {
-            current.running = false
-            statusText = "Stopped: ${error.message}"
-            record(statusText)
-        } finally {
-            // Do not leave a media key held if the cable is removed mid-press.
-            downTimes.toMap().forEach { (code, time) ->
-                if (code !in consumed && code != KeyEvent.KEYCODE_VOLUME_DOWN &&
-                    code != KeyEvent.KEYCODE_VOLUME_UP) runCatching { forward(code, false, time) }
+    private fun buttonNotification(text: String): Notification {
+        val stop = PendingIntent.getService(this, 2,
+            Intent(this, javaClass).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val setup = PendingIntent.getActivity(this, 3,
+            Intent(this, JabraUsbSetupActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        return Notification.Builder(this, CHANNEL)
+            .setSmallIcon(LamiNotificationIcons.smallIcon(this))
+            .setContentTitle("LAMI Jabra USB")
+            .setContentText(text)
+            .setContentIntent(setup).setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "待機を停止", stop).build()).build()
+    }
+
+    private fun updateNotification(current: UsbReader, text: String) {
+        mainHandler.post {
+            if (reader === current && current.running) {
+                notifications.notify(NOTIFICATION_ID, buttonNotification(text))
             }
-            downTimes.clear()
-            consumed.clear()
-            policy.reset()
-            centerPolicy.reset()
-            centerMusicReserved = false
-            volumePolicy.reset()
-            lastCenterLaunchAtMs = -1L
-            lastVolumeCommandAtMs = -1L
         }
     }
 
-    private fun readUsbButtons(current: UsbReader) {
-        val manager = getSystemService(UsbManager::class.java)
-        val target = manager.deviceList.values.single {
-            isJabraAssistDevice(it.vendorId, it.productId)
+    private fun readButtons(current: UsbReader) {
+        statusText = "Connecting"
+        try {
+            val target = usbManager.deviceList.values.single {
+                isJabraAssistDevice(it.vendorId, it.productId)
+            }
+            current.deviceName = target.deviceName
+            while (current.running) {
+                if (!current.canRead(audio.mode)) {
+                    if (!current.running) break
+                    statusText = STATUS_PAUSED_FOR_AUDIO
+                    updateNotification(current, "ボタン待機を一時停止中")
+                    record("Paused for audio mode; system HID restored")
+                    current.awaitNormalMode(audio) { requireStandbyDevice(target) }
+                    if (!current.running) break
+                    record("Resuming after audio mode returned to normal")
+                }
+                val device = requireStandbyDevice(target)
+                statusText = "Connecting"
+                try {
+                    readUsbButtons(current, device)
+                } finally {
+                    resetButtons()
+                }
+            }
+            check(!current.detached) { "USB disconnected" }
+            record("Disconnected; system HID restored")
+            statusText = "Disconnected"
+        } catch (error: Exception) {
+            current.stop()
+            statusText = "Stopped: ${error.message}"
+            record(statusText)
         }
-        check(manager.hasPermission(target)) { "USB permission required" }
+    }
+
+    private fun resetButtons() {
+        // Return any forwarded key to the system when relinquishing the interface.
+        downTimes.toMap().forEach { (code, time) ->
+            if (code !in consumed && code != KeyEvent.KEYCODE_VOLUME_DOWN &&
+                code != KeyEvent.KEYCODE_VOLUME_UP) runCatching { forward(code, false, time) }
+        }
+        downTimes.clear()
+        consumed.clear()
+        policy.reset()
+        centerPolicy.reset()
+        centerMusicReserved = false
+        volumePolicy.reset()
+        lastCenterLaunchAtMs = -1L
+        lastVolumeCommandAtMs = -1L
+    }
+
+    private fun requireStandbyDevice(target: UsbDevice): UsbDevice {
+        check(AssistantSystemSettings.isSelected(this)) { "Default assistant changed: restoring system HID" }
+        val device = checkNotNull(usbManager.deviceList[target.deviceName]
+            ?.takeIf { isJabraAssistDevice(it.vendorId, it.productId) }) { "USB disconnected" }
+        check(usbManager.hasPermission(device)) { "USB permission required" }
+        return device
+    }
+
+    private fun readUsbButtons(current: UsbReader, target: UsbDevice) {
         val intf = (0 until target.interfaceCount).map(target::getInterface)
             .single { it.id == 3 && it.interfaceClass == UsbConstants.USB_CLASS_HID }
         val endpoint = (0 until intf.endpointCount).map(intf::getEndpoint).single {
             it.address == 0x81 && it.type == UsbConstants.USB_ENDPOINT_XFER_INT
         }
-        if (!current.running) return
+        if (!current.canRead(audio.mode)) return
 
         val inputs = ArrayList<UsbRequest>(2)
         var claimed = false
         var readFailed = false
-        val connection = checkNotNull(manager.openDevice(target)) { "USB open failed" }
+        val connection = checkNotNull(usbManager.openDevice(target)) { "USB open failed" }
         try {
             claimed = connection.claimInterface(intf, true)
             check(claimed) { "USB claim failed" }
-            if (!current.running) return
+            if (!current.canRead(audio.mode)) return
             val descriptor = ByteArray(4096)
             val count = connection.controlTransfer(0x81, 0x06, 0x2200, intf.id,
                 descriptor, descriptor.size, 1500)
             check(count > 0 && matchesJabraDescriptor(descriptor.copyOf(count))) {
                 "Unverified HID descriptor"
             }
-            if (!current.running) return
+            if (!current.canRead(audio.mode)) return
             repeat(2) {
                 val input = UsbRequest()
                 inputs.add(input)
@@ -174,22 +272,22 @@ class JabraUsbButtonService : Service() {
             val decoder = JabraUsbReports()
             val buffers = inputs.associateWith { ByteBuffer.allocateDirect(endpoint.maxPacketSize) }
             inputs.forEach { check(it.queue(buffers.getValue(it))) { "USB queue failed" } }
-            if (!current.running) return
+            if (!current.canRead(audio.mode)) return
             record("Connected verified HID 3; USB audio unchanged")
             statusText = "Connected"
-            while (current.running) {
-                check(audio.mode == AudioManager.MODE_NORMAL) { "Call mode: restoring system HID" }
+            updateNotification(current, "ボタン待機中")
+            while (current.canRead(audio.mode)) {
                 check(AssistantSystemSettings.isSelected(this)) { "Default assistant changed: restoring system HID" }
                 val completed = try {
                     // A bounded wait lets the reader observe a stop and cancel its own requests.
                     connection.requestWait(1000)
                 } catch (_: TimeoutException) {
                     if (current.running) {
-                        check(target.deviceName in manager.deviceList) { "USB disconnected" }
+                        check(target.deviceName in usbManager.deviceList) { "USB disconnected" }
                     }
                     continue
                 }
-                if (!current.running) break
+                if (!current.readRequested) break
                 val buffer = checkNotNull(buffers[completed]) { "USB disconnected" }
                 val bytes = ByteArray(buffer.position())
                 buffer.flip()
@@ -199,15 +297,15 @@ class JabraUsbButtonService : Service() {
                 check(checkNotNull(completed).queue(buffer)) { "USB requeue failed" }
                 record("report=${bytes.toHexString()}")
                 // Call controls remain with the system outside this media-only prototype.
-                check(audio.mode == AudioManager.MODE_NORMAL) { "Call mode: restoring system HID" }
+                if (!current.canRead(audio.mode)) break
                 check(AssistantSystemSettings.isSelected(this)) { "Default assistant changed: restoring system HID" }
                 for (key in decoder.decode(bytes)) dispatch(key)
             }
         } catch (error: Exception) {
             readFailed = true
+            current.stop()
             throw error
         } finally {
-            current.running = false
             try {
                 inputs.forEach { input ->
                     runCatching { input.cancel() }
@@ -218,7 +316,7 @@ class JabraUsbButtonService : Service() {
                 if (claimed) {
                     val released = connection.releaseInterface(intf)
                     // Report a release error only when the read succeeded and the device is still attached.
-                    check(released || readFailed || target.deviceName !in manager.deviceList) {
+                    check(released || readFailed || target.deviceName !in usbManager.deviceList) {
                         "HID release failed"
                     }
                 }
@@ -327,8 +425,10 @@ class JabraUsbButtonService : Service() {
     }
 
     override fun onDestroy() {
-        reader?.running = false
+        reader?.stop()
         reader = null
+        if (modeListenerRegistered) audio.removeOnModeChangedListener(modeListener)
+        unregisterReceiver(detachReceiver)
         super.onDestroy()
     }
 
@@ -339,7 +439,9 @@ class JabraUsbButtonService : Service() {
             private set
         const val ACTION_START = "io.github.ninbyo02.lami.assistant.JABRA_USB_START"
         const val ACTION_STOP = "io.github.ninbyo02.lami.assistant.JABRA_USB_STOP"
+        internal const val STATUS_PAUSED_FOR_AUDIO = "Paused for audio mode"
         private const val CHANNEL = "jabra_usb"
+        private const val NOTIFICATION_ID = 42
         // A new Service instance must also wait for the old reader to close its USB connection.
         private val usbExecutor = Executors.newSingleThreadExecutor { Thread(it, "LamiJabraUsb") }
     }
