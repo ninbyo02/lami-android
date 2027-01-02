@@ -9,6 +9,22 @@ import org.junit.Test
 
 class LocalInferenceOutputPolicyTest {
     @Test
+    fun `local candidates can quote multilingual text and show code literally`() {
+        val response = """
+            > 翻訳例한국어
+
+            ```python
+            print("日本語한국어 \n <end_of_turn>")
+            ```
+        """.trimIndent()
+
+        val decision = LocalInferenceOutputPolicy.evaluateLocalCandidate("多言語の例を示して", response)
+
+        assertEquals(LocalInferenceOutputDisposition.ACCEPT, decision.disposition)
+        assertEquals(response, decision.acceptedText)
+    }
+
+    @Test
     fun `image or audio failure never starts text fallback or returns canned greeting`() {
         listOf(mixedLanguageFailureResult(), questionEchoFailureResult()).forEach { result ->
             val imageDecision = LocalInferenceOutputPolicy.evaluateNpu("こんにちは", result, false, hasImageInput = true)

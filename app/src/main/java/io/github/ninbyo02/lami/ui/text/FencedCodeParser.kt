@@ -17,7 +17,12 @@ internal const val UNEXECUTED_EDIT_WARNING = "編集指示が実行されませ�
 
 private data class OpeningFence(val lang: String?, val marker: String, val inlineCode: String? = null)
 
-internal data class MarkdownCodeFence(val start: Int, val endExclusive: Int, val isClosed: Boolean)
+internal data class MarkdownCodeFence(
+    val start: Int,
+    val endExclusive: Int,
+    val isClosed: Boolean,
+    val missingClosingLine: String? = null,
+)
 
 private val potentialFenceLines = Regex("""(?m)^([ \t]*(?:>[ \t]*)*)([`~]{3}[^\r\n]*)""")
 
@@ -26,6 +31,7 @@ internal fun fencedMarkdownCodeRanges(text: String): Sequence<MarkdownCodeFence>
     var openingFence: OpeningFence? = null
     var openingStart = 0
     var openingQuoteDepth = 0
+    var openingPrefix = ""
     for (match in potentialFenceLines.findAll(text)) {
         val (prefix, line) = match.destructured
         val quoteDepth = prefix.count { it == '>' }
@@ -34,13 +40,14 @@ internal fun fencedMarkdownCodeRanges(text: String): Sequence<MarkdownCodeFence>
             openingFence = parseOpeningFence(line) ?: continue
             openingStart = match.range.first
             openingQuoteDepth = quoteDepth
+            openingPrefix = prefix
         } else if (quoteDepth == openingQuoteDepth && isClosingFence(line, open.marker)) {
             yield(MarkdownCodeFence(openingStart, match.range.last + 1, isClosed = true))
             openingFence = null
         }
     }
-    if (openingFence != null) {
-        yield(MarkdownCodeFence(openingStart, text.length, isClosed = false))
+    openingFence?.let { fence ->
+        yield(MarkdownCodeFence(openingStart, text.length, isClosed = false, missingClosingLine = openingPrefix + fence.marker))
     }
 }
 
