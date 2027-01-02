@@ -753,6 +753,57 @@ class OllamaViewModelConnectionFailureTest {
     }
 
     @Test
+    fun `cancelling an Ollama call lets the next send complete while the first server response is blocked`() = runTest(dispatcher) {
+        verifyCancelledCallReleasesTransport(RemoteProvider.OLLAMA)
+    }
+
+    @Test
+    fun `cancelling an OpenAI compatible call lets the next send complete while the first server response is blocked`() = runTest(dispatcher) {
+        verifyCancelledCallReleasesTransport(RemoteProvider.OPENAI_COMPATIBLE)
+    }
+
+    private suspend fun TestScope.verifyCancelledCallReleasesTransport(provider: RemoteProvider) {
+        val firstStarted = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val chatRequests = AtomicInteger()
+        val chat: (JSONObject, BufferedWriter) -> Unit = { _, out ->
+            if (chatRequests.incrementAndGet() == 1) {
+                out.flush()
+                firstStarted.countDown()
+                check(releaseFirst.await(15, TimeUnit.SECONDS))
+            } else if (provider == RemoteProvider.OLLAMA) {
+                out.appendLine("""{"response":"次の応答","done":true}""")
+            } else {
+                out.appendLine("""data: {"choices":[{"delta":{"content":"次の応答"}}]}""").appendLine()
+                out.appendLine("""data: {"choices":[{"delta":{},"finish_reason":"stop"}]}""").appendLine()
+            }
+        }
+        LocalStreamingChatServer(nativeChat = chat, chat = chat).use { server ->
+            withReplyLoggingModel(server.url, provider, ChatRepository(FakeMessageDao(), FakeChatDao())) { vm ->
+                try {
+                    val first = async { vm.sendPrompt("first", "fixture-model", includeHistory = false) }
+                    assertTrue(withContext(Dispatchers.IO) { firstStarted.await(5, TimeUnit.SECONDS) })
+
+                    vm.cancelRemoteRequest()
+                    val next = async { vm.sendPrompt("next", "fixture-model", includeHistory = false) }
+                    withContext(Dispatchers.IO) {
+                        withTimeout(5_000) {
+                            next.await()
+                            first.join()
+                        }
+                    }
+                    assertTrue(first.isCancelled)
+                    assertEquals(2, chatRequests.get())
+                    assertEquals("次の応答", (vm.uiState.value as UiState.Success).outputText)
+                    assertNull(vm.remoteInferenceProgress.value)
+                } finally {
+                    releaseFirst.countDown()
+                }
+            }
+        }
+    }
+
+    @Test
     fun `failed Lemonade background model details can be retried after the reply completes`() = runTest(dispatcher) {
         val showRequests = AtomicInteger()
         val finishFirstShow = CountDownLatch(1)
