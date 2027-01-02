@@ -141,7 +141,11 @@ internal data class NpuStandardRouteS1Result(
 
     val preparedOutput: String
         get() = stripLeadingPromptEchoForDisplay(
-            if (verifiedConversationApiOutput) sanitizedOutput else outputQualityCandidate.preparedOutput,
+            if (verifiedConversationApiOutput) {
+                Qairt244NpuOutputSanitizer.stripTemplateTokens(sanitizedOutput).trim('\r', '\n')
+            } else {
+                outputQualityCandidate.preparedOutput
+            },
         )
 
     private val verifiedConversationApiOutput: Boolean

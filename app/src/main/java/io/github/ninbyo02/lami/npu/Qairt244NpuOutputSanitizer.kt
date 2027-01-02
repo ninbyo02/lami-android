@@ -52,15 +52,22 @@ internal object Qairt244NpuOutputSanitizer {
         }
     }
 
+    fun stripTemplateTokens(value: String, onRemoved: (Int) -> Unit = {}): String =
+        mapMarkdownProse(value) { prose -> stripProseTemplateTokens(prose, onRemoved) }
+
+    private fun stripProseTemplateTokens(value: String, onRemoved: (Int) -> Unit): String =
+        edgeTemplateTokens.replace(value) { match ->
+            onRemoved(templateTokens.findAll(match.value).count())
+            ""
+        }
+
     fun sanitize(rawOutput: String, prompt: String): Result {
         val normalizedRaw = decodeEscapedNewlines(rawOutput)
         var removedTemplateTokenCount = 0
-        fun removeTemplateTokens(prose: String): String =
-            edgeTemplateTokens.replace(prose) { match ->
-                removedTemplateTokenCount += templateTokens.findAll(match.value).count()
-                ""
-            }
-        val withoutTemplateTokens = mapMarkdownProse(normalizedRaw, ::removeTemplateTokens)
+        fun countTemplateTokens(removed: Int) {
+            removedTemplateTokenCount += removed
+        }
+        val withoutTemplateTokens = stripTemplateTokens(normalizedRaw, ::countTemplateTokens)
 
         val promptEcho = prompt.trim()
         var removedPromptEcho = false
@@ -103,7 +110,11 @@ internal object Qairt244NpuOutputSanitizer {
                     unquoted.firstOrNull()?.isWhitespace() == false &&
                     (removedLeadingDrift || edgeTemplateTokens.containsMatchIn(unquoted))
                 )
-            val outputLine = if (legacyQuotePrefix) removeTemplateTokens(unquoted) else sourceLine
+            val outputLine = if (legacyQuotePrefix) {
+                stripProseTemplateTokens(unquoted, ::countTemplateTokens)
+            } else {
+                sourceLine
+            }
             val line = outputLine.trim()
             if (line.isEmpty()) {
                 if (legacyQuotePrefix) removedTemplateTokenCount += 1
