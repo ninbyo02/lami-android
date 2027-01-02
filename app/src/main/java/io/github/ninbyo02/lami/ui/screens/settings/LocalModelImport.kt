@@ -191,7 +191,7 @@ internal object LocalModelImport {
         }
     }
 
-    private fun prepareModel(
+    private suspend fun prepareModel(
         files: List<CopiedModel>,
         known: Map<String, GenieXModel>,
         slot: LocalModelSlot,
@@ -231,7 +231,7 @@ internal object LocalModelImport {
         return ImportedModel(body.document.name, target, body, pairedEntry, projector)
     }
 
-    private fun attachProjector(
+    private suspend fun attachProjector(
         model: GenieXModel,
         bodyFile: File,
         projector: CopiedModel,

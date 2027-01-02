@@ -3,6 +3,9 @@ package io.github.ninbyo02.lami.geniex
 import java.io.Closeable
 import java.io.DataInputStream
 import java.io.File
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 internal data class GgufProjectorCapabilities(
     val supportsImage: Boolean,
@@ -24,6 +27,35 @@ internal object GgufModelPolicy {
     private const val TENSOR_TYPE_Q4_K = 12L
     private const val TENSOR_TYPE_Q6_K = 14L
     private val gemma3KQuantTypes = setOf(0L, 1L, 30L, TENSOR_TYPE_Q4_K, TENSOR_TYPE_Q6_K)
+    private val defaultLimits = InspectionLimits()
+
+    // Tokenizers can store several large arrays (tokens, merges, scores and types).
+    // The size and count limits apply to each directory scan, including skipped values.
+    internal data class InspectionLimits(
+        val metadataEntries: Long = 65_536,
+        val tensors: Long = 262_144,
+        val arrayElements: Long = 8_388_608,
+        val directoryBytes: Long = 256L * 1024 * 1024,
+        val durationNanos: Long = 10_000_000_000L,
+    )
+
+    private class Inspection(
+        private val context: CoroutineContext,
+        val limits: InspectionLimits = defaultLimits,
+        private val nanoTime: () -> Long = System::nanoTime,
+    ) {
+        private val started = nanoTime()
+
+        fun checkpoint() {
+            context.ensureActive()
+            require(nanoTime() - started < limits.durationNanos) { "GGUFの検査が制限時間を超えました" }
+        }
+
+        fun <T> read(file: File, scan: (Cursor) -> T): T {
+            checkpoint()
+            return Cursor(file, this).use(scan).also { checkpoint() }
+        }
+    }
 
     fun checkPrefix(stream: DataInputStream) {
         require(stream.readInt() == MAGIC) { "GGUFファイルを選択してください" }
@@ -32,22 +64,29 @@ internal object GgufModelPolicy {
         }
     }
 
-    fun requireUsableModel(model: File, target: ComputeTarget): Boolean {
-        val canRequestNpu = inspectNpuCompatibility(model)
+    suspend fun requireUsableModel(
+        model: File,
+        target: ComputeTarget,
+        limits: InspectionLimits = defaultLimits,
+        nanoTime: () -> Long = System::nanoTime,
+    ): Boolean {
+        val inspection = Inspection(currentCoroutineContext(), limits, nanoTime)
+        val canRequestNpu = inspectNpuCompatibility(model, inspection)
         require(target != ComputeTarget.NPU || canRequestNpu) {
             "NPU指定にはQ4_0、またはGemma 3のQ4_K_MのGGUFが必要です"
         }
         return canRequestNpu
     }
 
-    fun inspectProjector(file: File): GgufProjectorCapabilities? = Cursor(file).use { cursor ->
-        val header = cursor.readHeader()
-        if (!header.isProjector) return@use null
-        cursor.inspectTensorTypes(header)
-        header.projector
-    }
+    suspend fun inspectProjector(file: File): GgufProjectorCapabilities? =
+        Inspection(currentCoroutineContext()).read(file) { cursor ->
+            val header = cursor.readHeader()
+            if (!header.isProjector) return@read null
+            cursor.inspectTensorTypes(header)
+            header.projector
+        }
 
-    fun requireCompatibleProjector(model: File, projector: GgufProjectorCapabilities) {
+    suspend fun requireCompatibleProjector(model: File, projector: GgufProjectorCapabilities) {
         val projectionDimensions = listOfNotNull(
             projector.visionProjectionDim.takeIf { projector.supportsImage },
             projector.audioProjectionDim.takeIf { projector.supportsAudio },
@@ -56,9 +95,10 @@ internal object GgufModelPolicy {
 
         // These metadata fields describe the language model's base embedding width.
         // The runtime validates tensor and architecture compatibility when loading the pair.
-        val architecture = model.readMetadata("general.architecture") { metadataString(it, 128) }
+        val inspection = Inspection(currentCoroutineContext())
+        val architecture = model.readMetadata(inspection, "general.architecture") { metadataString(it, 128) }
             ?: return
-        val embeddingDim = model.readMetadata("$architecture.embedding_length") { metadataU32(it) }
+        val embeddingDim = model.readMetadata(inspection, "$architecture.embedding_length") { metadataU32(it) }
             ?: return
         require(projectionDimensions.all { it == embeddingDim }) {
             "モデル本体と mmproj の埋め込み次元が一致しません"
@@ -115,18 +155,22 @@ internal object GgufModelPolicy {
         return Header(tensorCount, architecture, kind, fileType, alignment, splitCount, projector)
     }
 
-    private fun <T> File.readMetadata(key: String, readValue: Cursor.(Long) -> T): T? = Cursor(this).use { cursor ->
+    private fun <T> File.readMetadata(
+        inspection: Inspection,
+        key: String,
+        readValue: Cursor.(Long) -> T,
+    ): T? = inspection.read(this) { cursor ->
         var entries = cursor.readDirectoryPrefix().second
         while (entries-- > 0) {
             val entryKey = cursor.string(65_535, truncate = false)
             val type = cursor.u32()
-            if (entryKey == key) return@use cursor.readValue(type)
+            if (entryKey == key) return@read cursor.readValue(type)
             cursor.skipValue(type)
         }
         null
     }
 
-    private fun inspectNpuCompatibility(model: File): Boolean = Cursor(model).use { cursor ->
+    private fun inspectNpuCompatibility(model: File, inspection: Inspection): Boolean = inspection.read(model) { cursor ->
         val header = cursor.readHeader()
         require(header.architecture.isNotBlank() && !header.isProjector && header.kind == "model") {
             "テキスト生成用のGGUFモデルを選択してください"
@@ -197,7 +241,7 @@ internal object GgufModelPolicy {
         return Math.multiplyExact(elements / block, bytes)
     }
 
-    private class Cursor(file: File) : Closeable {
+    private class Cursor(file: File, private val inspection: Inspection) : Closeable {
         private val length = file.length()
         private val input = DataInputStream(file.also {
             require(it.isFile && it.canRead()) { "モデルファイルを読み込めません" }
@@ -205,9 +249,12 @@ internal object GgufModelPolicy {
         var position = 0L
             private set
         val remaining get() = length - position
+        private var remainingArrayElements = inspection.limits.arrayElements
 
         private fun reserve(bytes: Long) {
+            inspection.checkpoint()
             require(bytes in 0..remaining) { "GGUFデータが途中で切れています" }
+            require(bytes <= inspection.limits.directoryBytes - position) { "GGUFのディレクトリが大きすぎます" }
             position += bytes
         }
 
@@ -216,6 +263,8 @@ internal object GgufModelPolicy {
             checkPrefix(input)
             val tensorCount = u64()
             val metadataCount = u64()
+            require(tensorCount <= inspection.limits.tensors) { "GGUFのテンソルが多すぎます" }
+            require(metadataCount <= inspection.limits.metadataEntries) { "GGUFのメタデータ項目が多すぎます" }
             require(metadataCount <= remaining / 13) { "無効なGGUFヘッダーです" }
             return tensorCount to metadataCount
         }
@@ -278,6 +327,8 @@ internal object GgufModelPolicy {
                 ARRAY -> {
                     val elementType = u32()
                     var count = u64()
+                    require(count <= remainingArrayElements) { "GGUFのメタデータ配列の要素が多すぎます" }
+                    remainingArrayElements -= count
                     if (elementType == STRING) {
                         require(count <= remaining / 8) { "GGUF配列が途中で切れています" }
                         while (count-- > 0) skipString()
