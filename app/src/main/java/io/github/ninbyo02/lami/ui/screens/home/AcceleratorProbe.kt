@@ -276,6 +276,8 @@ internal object AcceleratorProbe {
             qnnDelegateProbeClassFound = qnnDelegateProbeResult?.qnnClassFound,
             qnnDelegateProbeCreated = qnnDelegateProbeResult?.qnnDelegateCreated,
             qnnDelegateProbeHtpBackendRequested = qnnDelegateProbeResult?.htpBackendRequested,
+            qnnDelegateProbeCreationPath = qnnDelegateProbeResult?.creationPath,
+            qnnDelegateProbeCloseStatus = qnnDelegateProbeResult?.closeStatus,
             qnnDelegateProbeNativeLibraryDirConfigured = qnnDelegateProbeResult?.nativeLibraryDirConfigured,
             qnnDelegateProbeErrorClass = qnnDelegateProbeResult?.errorClass,
             npuProbeHint = delegateApiProbeResult.npuProbeHint,

@@ -2,6 +2,7 @@ package io.github.ninbyo02.lami.local
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -59,6 +60,8 @@ class QnnDelegateProbeTest {
         assertTrue(result.nativeLibraryDirConfigured)
         assertTrue(result.isSm8750Likely)
         assertFalse(result.qnnClassFound)
+        assertEquals(QnnDelegateCreationPath.NOT_ATTEMPTED, result.creationPath)
+        assertEquals(QnnDelegateCloseStatus.NOT_ATTEMPTED, result.closeStatus)
         assertEquals("ClassNotFoundException", result.errorClass)
         val log = result.logLines().joinToString("\n")
         assertTrue(log.contains("nativeLibraryDirConfigured=true"))
@@ -75,8 +78,45 @@ class QnnDelegateProbeTest {
         assertTrue(result.qnnClassFound)
         assertTrue(result.htpBackendRequested)
         assertFalse(result.qnnDelegateCreated)
+        assertEquals(QnnDelegateCreationPath.OPTIONS, result.creationPath)
+        assertEquals(QnnDelegateCloseStatus.NOT_ATTEMPTED, result.closeStatus)
         assertEquals("UnsatisfiedLinkError", result.errorClass)
         assertFalse((result.logLines().joinToString("\n") + result).contains(privatePath))
+    }
+
+    @Test
+    fun noArgumentConstructorDoesNotRequestHtp() {
+        val result = QnnDelegateProbe.probe(null, sm8750) { NoArgDelegate::class.java }
+
+        assertTrue(result.qnnDelegateCreated)
+        assertFalse(result.htpBackendRequested)
+        assertEquals(QnnDelegateCreationPath.NO_ARG, result.creationPath)
+        assertEquals(QnnDelegateCloseStatus.SUCCEEDED, result.closeStatus)
+        assertNull(result.errorClass)
+    }
+
+    @Test
+    fun missingCloseIsReportedAsUnsupported() {
+        val result = QnnDelegateProbe.probe(null, sm8750) { NoCloseDelegate::class.java }
+
+        assertTrue(result.qnnDelegateCreated)
+        assertTrue(result.htpBackendRequested)
+        assertEquals(QnnDelegateCreationPath.OPTIONS, result.creationPath)
+        assertEquals(QnnDelegateCloseStatus.UNSUPPORTED, result.closeStatus)
+        assertNull(result.errorClass)
+    }
+
+    @Test
+    fun closeExceptionPreservesCreationAndReportsOnlyFailureClass() {
+        val result = QnnDelegateProbe.probe(null, sm8750) { ThrowingCloseDelegate::class.java }
+
+        assertTrue(result.qnnDelegateCreated)
+        assertTrue(result.htpBackendRequested)
+        assertEquals(QnnDelegateCreationPath.OPTIONS, result.creationPath)
+        assertEquals(QnnDelegateCloseStatus.FAILED, result.closeStatus)
+        assertEquals("IllegalStateException", result.errorClass)
+        assertTrue(result.logLines().contains("QNN probe: closeStatus=FAILED"))
+        assertFalse((result.logLines().joinToString("\n") + result).contains("PRIVATE_CLOSE_DETAILS"))
     }
 
     private val sm8750 = QnnDeviceBuildInfo(
@@ -95,6 +135,41 @@ class QnnDelegateProbeTest {
             check(options.backend == Options.Backend.HTP)
             check(options.skelLibraryDir == "/data/app/private-2949/lib/arm64")
             throw UnsatisfiedLinkError("Private delegate details at ${options.skelLibraryDir}")
+        }
+    }
+
+    private class NoArgDelegate : AutoCloseable {
+        class Options {
+            enum class Backend { HTP }
+            var backend: Backend? = null
+        }
+
+        override fun close() = Unit
+    }
+
+    private class NoCloseDelegate(options: Options) {
+        class Options {
+            enum class Backend { HTP }
+            var backend: Backend? = null
+        }
+
+        init {
+            check(options.backend == Options.Backend.HTP)
+        }
+    }
+
+    private class ThrowingCloseDelegate(options: Options) {
+        class Options {
+            enum class Backend { HTP }
+            var backend: Backend? = null
+        }
+
+        init {
+            check(options.backend == Options.Backend.HTP)
+        }
+
+        fun close() {
+            error("PRIVATE_CLOSE_DETAILS")
         }
     }
 }

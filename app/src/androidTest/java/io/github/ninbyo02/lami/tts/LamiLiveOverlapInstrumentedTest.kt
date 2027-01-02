@@ -641,7 +641,7 @@ class LamiLiveOverlapInstrumentedTest {
         return GenieXRoute(model, compute)
     }
 
-    private fun pairKnownProjector(model: GenieXModel): GenieXModel {
+    private suspend fun pairKnownProjector(model: GenieXModel): GenieXModel {
         val pair = GenieXModelPair.entries.firstOrNull { model.modelFile.nameWithoutExtension == it.modelSha256 }
             ?: return model
         val root = model.modelFile.parentFile ?: return model
