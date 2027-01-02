@@ -1,5 +1,7 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import io.github.ninbyo02.lami.local.QnnDelegateCloseStatus
+import io.github.ninbyo02.lami.local.QnnDelegateCreationPath
 import io.github.ninbyo02.lami.ui.model.InferenceStats
 import io.github.ninbyo02.lami.ui.screens.settings.InferenceStatsDisplayMode
 import io.github.ninbyo02.lami.ui.screens.settings.InferenceBackendSelection
@@ -2052,6 +2054,8 @@ private fun hasQnnDelegateProbeDiagnostics(probe: AcceleratorProbeSnapshot): Boo
         probe.qnnDelegateProbeClassFound != null ||
         probe.qnnDelegateProbeCreated != null ||
         probe.qnnDelegateProbeHtpBackendRequested != null ||
+        probe.qnnDelegateProbeCreationPath != null ||
+        probe.qnnDelegateProbeCloseStatus != null ||
         probe.qnnDelegateProbeSocHints.isNotEmpty() ||
         probe.qnnDelegateProbeNativeLibraryDirConfigured != null ||
         !probe.qnnDelegateProbeErrorClass.isNullOrBlank()
@@ -2076,7 +2080,7 @@ private fun buildQnnDelegateProbeItems(probe: AcceleratorProbeSnapshot): List<In
             },
         ),
         InferenceStatItemUi(
-            label = "HTP backend",
+            label = "HTP request",
             value = when (probe.qnnDelegateProbeHtpBackendRequested) {
                 true -> "requested"
                 false -> "not requested"
@@ -2084,10 +2088,29 @@ private fun buildQnnDelegateProbeItems(probe: AcceleratorProbeSnapshot): List<In
             },
         ),
         InferenceStatItemUi(
+            label = "QNN constructor",
+            value = when (probe.qnnDelegateProbeCreationPath) {
+                QnnDelegateCreationPath.OPTIONS -> "with Options"
+                QnnDelegateCreationPath.NO_ARG -> "no arguments"
+                QnnDelegateCreationPath.NOT_ATTEMPTED -> "not attempted"
+                null -> "unknown"
+            },
+        ),
+        InferenceStatItemUi(
             label = "QNN delegate",
             value = when (probe.qnnDelegateProbeCreated) {
                 true -> "created"
-                false -> "failed"
+                false -> "not created"
+                null -> "unknown"
+            },
+        ),
+        InferenceStatItemUi(
+            label = "QNN delegate close",
+            value = when (probe.qnnDelegateProbeCloseStatus) {
+                QnnDelegateCloseStatus.SUCCEEDED -> "succeeded"
+                QnnDelegateCloseStatus.UNSUPPORTED -> "unsupported"
+                QnnDelegateCloseStatus.FAILED -> "failed"
+                QnnDelegateCloseStatus.NOT_ATTEMPTED -> "not attempted"
                 null -> "unknown"
             },
         ),
