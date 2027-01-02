@@ -9,13 +9,20 @@ import java.net.Socket
 import java.security.SecureRandom
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /** Serves one HTML execution on its own loopback origin, with no application APIs. */
-internal class LoopbackHtmlServer(html: String, allowMotionSensors: Boolean = false) : Closeable {
+internal class LoopbackHtmlServer(
+    html: String,
+    allowMotionSensors: Boolean = false,
+    openListener: () -> ServerSocket = ::openLoopbackListener,
+) : Closeable {
     private val page = html.toByteArray(Charsets.UTF_8).also {
         require(it.isNotEmpty() && it.size <= 2 * 1024 * 1024) {
             "HTMLが大きすぎるため、保存したファイルから開いてください。"
@@ -23,14 +30,7 @@ internal class LoopbackHtmlServer(html: String, allowMotionSensors: Boolean = fa
     }
     private val host = "lami-${randomToken()}.localhost"
     private val path = "/play/${randomToken()}/index.html"
-    private val socket = ServerSocket().apply {
-        reuseAddress = false
-        try { bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 8) }
-        catch (error: Exception) {
-            close()
-            throw error
-        }
-    }
+    private val socket = openListener()
     val port: Int get() = socket.localPort
     private val authority = "$host:$port"
     private val origin = "http://$authority"
@@ -46,6 +46,9 @@ internal class LoopbackHtmlServer(html: String, allowMotionSensors: Boolean = fa
     private val clients = ConcurrentHashMap.newKeySet<Socket>()
     private val workers = ThreadPoolExecutor(3, 3, 0, TimeUnit.MILLISECONDS, ArrayBlockingQueue(8),
         { task -> Thread(task, "lami-html-request").apply { isDaemon = true } }, ThreadPoolExecutor.AbortPolicy())
+    private val deadlines = ScheduledThreadPoolExecutor(1) { task ->
+        Thread(task, "lami-html-deadline").apply { isDaemon = true }
+    }.apply { removeOnCancelPolicy = true }
     private val accepting = thread(name = "lami-html-listener", isDaemon = true) {
         while (!closed.get()) {
             val client = try { socket.accept() } catch (_: Exception) { break }
@@ -55,23 +58,58 @@ internal class LoopbackHtmlServer(html: String, allowMotionSensors: Boolean = fa
                 client.close()
                 break
             }
-            try { workers.execute { try { client.use { handle(it) } } finally { clients.remove(client) } } }
-            catch (_: Exception) { clients.remove(client); client.close() }
+            dispatch(client)
         }
     }
 
-    private fun handle(client: Socket) {
+    private fun dispatch(client: Socket) {
+        val headerDeadline = System.nanoTime() + HEADER_READ_TIMEOUT_NANOS
+        var pendingTimeout: ScheduledFuture<*>? = null
         try {
-            client.soTimeout = 3_000
+            val timeout = scheduleSocketClose(client, headerDeadline)
+            pendingTimeout = timeout
+            workers.execute {
+                try {
+                    client.use { handle(it, headerDeadline, timeout) }
+                } finally {
+                    clients.remove(client)
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            pendingTimeout?.cancel(false)
+            clients.remove(client)
+            runCatching { client.close() }
+        }
+    }
+
+    private fun scheduleSocketClose(client: Socket, deadline: Long): ScheduledFuture<*> =
+        deadlines.schedule(
+            // Closing the socket releases a worker blocked in either direction.
+            Runnable { runCatching { client.close() } },
+            deadline - System.nanoTime(),
+            TimeUnit.NANOSECONDS,
+        )
+
+    private fun handle(client: Socket, headerDeadline: Long, headerTimeout: ScheduledFuture<*>) {
+        try {
             val bytes = ByteArrayOutputStream()
             var end = 0L
-            val input = client.getInputStream()
-            while (end != 0x0d0a0d0aL) {
-                if (bytes.size() >= 8_192) { reply(client, 431, "Request headers too large"); return }
-                val next = input.read()
-                if (next < 0) return
-                bytes.write(next)
-                end = ((end shl 8) or next.toLong()) and 0xffffffffL
+            try {
+                if (headerDeadline - System.nanoTime() <= 0) return
+                val input = client.getInputStream()
+                while (end != HEADER_END && bytes.size() < MAX_HEADER_BYTES) {
+                    val next = input.read()
+                    if (next < 0) return
+                    bytes.write(next)
+                    end = ((end shl 8) or next.toLong()) and 0xffffffffL
+                }
+            } finally {
+                headerTimeout.cancel(false)
+            }
+            if (headerDeadline - System.nanoTime() <= 0) return
+            if (end != HEADER_END) {
+                reply(client, 431, "Request headers too large")
+                return
             }
             val lines = bytes.toString("ISO-8859-1").split("\r\n")
             val request = lines.first().split(' ')
@@ -101,10 +139,15 @@ internal class LoopbackHtmlServer(html: String, allowMotionSensors: Boolean = fa
             "Content-Security-Policy: $CONTENT_SECURITY_POLICY\r\n" +
             "Connection-Allowlist: (\"$url\")\r\n" +
             "Permissions-Policy: $permissionsPolicy\r\n\r\n"
-        client.getOutputStream().apply {
-            write(headers.toByteArray(Charsets.US_ASCII))
-            if (!head) write(content)
-            flush()
+        val responseTimeout = scheduleSocketClose(client, System.nanoTime() + RESPONSE_WRITE_TIMEOUT_NANOS)
+        try {
+            client.getOutputStream().apply {
+                write(headers.toByteArray(Charsets.US_ASCII))
+                if (!head) write(content)
+                flush()
+            }
+        } finally {
+            responseTimeout.cancel(false)
         }
     }
 
@@ -112,11 +155,26 @@ internal class LoopbackHtmlServer(html: String, allowMotionSensors: Boolean = fa
         if (!closed.compareAndSet(false, true)) return
         runCatching { socket.close() }
         workers.shutdownNow()
+        deadlines.shutdownNow()
         clients.forEach { runCatching { it.close() } }
         clients.clear()
     }
 
     companion object {
+        private const val HEADER_END = 0x0d0a0d0aL
+        private const val MAX_HEADER_BYTES = 8_192
+        private val HEADER_READ_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(3)
+        private val RESPONSE_WRITE_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(3)
+
+        private fun openLoopbackListener() = ServerSocket().apply {
+            reuseAddress = false
+            try { bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 8) }
+            catch (error: Exception) {
+                close()
+                throw error
+            }
+        }
+
         private val random = SecureRandom()
         private fun randomToken(): String =
             ByteArray(24).also(random::nextBytes).joinToString("") { "%02x".format(it) }
