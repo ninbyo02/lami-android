@@ -4,11 +4,13 @@ import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
-import io.github.ninbyo02.lami.db.entity.Message
-import io.github.ninbyo02.lami.db.entity.MessageStatus
-import io.github.ninbyo02.lami.geniex.GenieXTurn
 import io.github.ninbyo02.lami.conversation.ConversationStyleSelection
 import io.github.ninbyo02.lami.conversation.NEUTRAL_STYLE
+import io.github.ninbyo02.lami.db.entity.Message
+import io.github.ninbyo02.lami.db.entity.MessageStatus
+import io.github.ninbyo02.lami.geniex.GenieXRequestLimits
+import io.github.ninbyo02.lami.geniex.GenieXTurn
+import io.github.ninbyo02.lami.util.ChatAttachmentAudioPreparer
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -77,24 +79,33 @@ internal fun buildGenieXConversation(
     audioSupported: Boolean,
     reservedContextCharacters: Int = 0,
 ): List<GenieXTurn> {
+    GenieXRequestLimits.requireTurnText(currentTurn.text)
     // Budget the 4096-token window for the prompt, reply, and optional media.
     var remainingHistoryCharacters = (GENIEX_CHAT_CONTEXT_CHARACTERS - currentTurn.text.length - reservedContextCharacters.coerceAtLeast(0)).coerceAtLeast(0)
     var includeRecentMedia = (imageSupported || audioSupported) &&
         currentTurn.orderedImagePaths.isEmpty() && currentTurn.audioPath == null
     val history = mutableListOf<GenieXTurn>()
+    var newerRole = currentTurn.role
     for (message in messages.takeLast(LocalConversationHistoryPolicy.MAX_HISTORY_MESSAGES).asReversed()) {
         if (message.status != MessageStatus.COMPLETED || message.message.isBlank()) continue
-        if (message.message.length > remainingHistoryCharacters) break
+        val role = if (message.isSendbyMe) "user" else "assistant"
+        val separatorLength = if (role == newerRole) 2 else 0
+        if (message.message.length > remainingHistoryCharacters - separatorLength) break
         val media = if (includeRecentMedia && message.isSendbyMe) message.chatAttachmentUris() else emptyList()
         fun recentPath(audio: Boolean): String? = media.firstNotNullOfOrNull { uri ->
             if (uri.scheme != "file" || isChatVideo(uri) || isChatAudio(uri) != audio) return@firstNotNullOfOrNull null
-            uri.path?.takeIf { File(it).isFile }
+            val maxBytes = if (audio) GenieXRequestLimits.MAX_AUDIO_BYTES.toLong() else GenieXRequestLimits.MAX_IMAGE_BYTES
+            uri.path?.takeIf {
+                val file = File(it)
+                file.isFile && file.length() in 1L..maxBytes
+            }
         }
         val image = if (includeRecentMedia && imageSupported) recentPath(audio = false) else null
         val audio = if (includeRecentMedia && audioSupported) recentPath(audio = true) else null
         if (image != null || audio != null) includeRecentMedia = false
-        history += GenieXTurn(if (message.isSendbyMe) "user" else "assistant", message.message, image, audio)
-        remainingHistoryCharacters -= message.message.length
+        history += GenieXTurn(role, message.message, image, audio)
+        remainingHistoryCharacters -= message.message.length + separatorLength
+        newerRole = role
     }
     val turns = mutableListOf<GenieXTurn>()
     for (turn in history.asReversed().dropWhile { it.role != "user" } + currentTurn) {
@@ -136,13 +147,7 @@ internal suspend fun prepareGenieXAudio(context: Context, uri: Uri): File = with
         val input = checkNotNull(context.contentResolver.openInputStream(uri)) { "音声を開けません" }
         input.use { source ->
             audio.outputStream().use { destination ->
-                val buffer = ByteArray(64 * 1024)
-                while (true) {
-                    currentCoroutineContext().ensureActive()
-                    val count = source.read(buffer)
-                    if (count < 0) break
-                    destination.write(buffer, 0, count)
-                }
+                ChatAttachmentAudioPreparer.copySourceBytes(source, destination, currentCoroutineContext())
             }
         }
         val durationMs = MediaMetadataRetriever().use { metadata ->
