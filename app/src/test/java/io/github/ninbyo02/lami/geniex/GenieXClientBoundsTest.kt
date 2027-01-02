@@ -2,6 +2,7 @@ package io.github.ninbyo02.lami.geniex
 
 import android.app.Application
 import android.content.ComponentName
+import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.ServiceConnection
@@ -80,12 +81,14 @@ class GenieXClientBoundsTest {
             reply.cancelAndJoin()
         }
         assertEquals(listOf(binding.requestId), binding.cancelled)
+        assertEquals(Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT, binding.bindFlags)
         assertEquals(1, binding.unbinds)
     }
 
     private class RequestBinding(emit: (IGenieXCallback) -> Unit) : ContextWrapper(RuntimeEnvironment.getApplication()) {
         var requestId: Long? = null
         val cancelled = mutableListOf<Long>()
+        var bindFlags = 0
         var unbinds = 0
         private val binder = object : IGenieXService.Stub() {
             override fun generate(
@@ -104,6 +107,7 @@ class GenieXClientBoundsTest {
         }
 
         override fun bindService(service: Intent, connection: ServiceConnection, flags: Int): Boolean {
+            bindFlags = flags
             connection.onServiceConnected(requireNotNull(service.component), binder)
             return true
         }
