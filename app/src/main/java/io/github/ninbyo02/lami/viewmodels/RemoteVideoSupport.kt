@@ -18,10 +18,9 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.RequestBody
 import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
@@ -275,8 +274,9 @@ internal suspend fun probeRemoteVideoAudioSupport(
     if (url == null || modelName.isBlank()) return failedVideoProbe(RemoteVideoProbeFailure.INVALID_TARGET)
     var sampleFile: File? = null
     var prepared: RemoteChatAttachments? = null
-    val payload = try {
-        withContext(Dispatchers.IO) {
+    val uploadContext = currentCoroutineContext()
+    return try {
+        val payload = withContext(Dispatchers.IO) {
             val source = File.createTempFile("video-audio-check-", ".mp4", context.cacheDir)
             sampleFile = source
             context.resources.openRawResource(VideoAudioProbeSample.resourceId).use { input ->
@@ -287,19 +287,21 @@ internal suspend fun probeRemoteVideoAudioSupport(
                 context, imageUris = emptyList(), audioUri = null, videoUri = Uri.fromFile(source), includeVideoAudio = true,
             )
             prepared = attachments
-            val video = attachments.base64Video ?: return@withContext null
+            val video = attachments.videoFile ?: return@withContext null
             val wav = attachments.base64Audio ?: return@withContext null
-            buildRemoteVideoAudioProbeRequest(modelName, video, wav, transcribesVideoAudioSeparately)
-        }
+            val request = buildRemoteVideoAudioProbeRequest(modelName, STREAMED_MP4_DATA, wav, transcribesVideoAudioSeparately)
+            request.toOpenAiCompatibleRequestBody(video.takeUnless { transcribesVideoAudioSeparately }) {
+                uploadContext.ensureActive()
+            }
+        } ?: return failedVideoProbe(RemoteVideoProbeFailure.INVALID_RESPONSE)
+        val apiKey = provider.toOpenAiCompatibleConfig(baseUrl).defaultApiKey
+        manualVideoProbeClient.sendVideoProbeRequest(url, apiKey, payload, ::interpretRemoteVideoAudioProbeResponse)
     } catch (_: IOException) {
-        null
+        failedVideoProbe(RemoteVideoProbeFailure.INVALID_RESPONSE)
     } finally {
         prepared?.delete()
         withContext(Dispatchers.IO + NonCancellable) { sampleFile?.delete() }
-    } ?: return failedVideoProbe(RemoteVideoProbeFailure.INVALID_RESPONSE)
-
-    val apiKey = provider.toOpenAiCompatibleConfig(baseUrl).defaultApiKey
-    return manualVideoProbeClient.sendVideoProbeRequest(url, apiKey, payload, ::interpretRemoteVideoAudioProbeResponse)
+    }
 }
 
 internal fun buildRemoteVideoAudioProbeRequest(
@@ -342,7 +344,7 @@ private suspend fun probeRemoteVideoSample(
         .put("temperature", 0)
         .put("max_tokens", 128)
         .put("chat_template_kwargs", JSONObject().put("enable_thinking", false))
-    return client.sendVideoProbeRequest(url, apiKey, requestJson) { code, body ->
+    return client.sendVideoProbeRequest(url, apiKey, requestJson.toOpenAiCompatibleRequestBody()) { code, body ->
         interpretRemoteVideoProbeResponse(code, body, sample)
     }
 }
@@ -350,14 +352,14 @@ private suspend fun probeRemoteVideoSample(
 private suspend fun ServerHttpClient.sendVideoProbeRequest(
     url: HttpUrl,
     apiKey: String?,
-    payload: JSONObject,
+    payload: RequestBody,
     parse: (Int, String) -> RemoteVideoProbeResult,
 ): RemoteVideoProbeResult {
     val request = Request.Builder()
         .url(url)
         .header("Accept", "application/json")
         .apply { apiKey?.let { header("Authorization", "Bearer $it") } }
-        .post(payload.toString().toRequestBody("application/json".toMediaType()))
+        .post(payload)
         .build()
 
     return readVideoResponse(
