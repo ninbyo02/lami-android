@@ -94,6 +94,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONObject
 import org.json.JSONArray
+import java.io.File
 import java.io.IOException
 import java.net.URLEncoder
 import java.util.UUID
@@ -807,7 +808,7 @@ class OllamaViewModel(
             )
             val encodedImages = prepared?.base64Images.orEmpty()
             val encodedAudio = prepared?.base64Audio?.takeUnless { useLocalTranscript }
-            val encodedVideo = prepared?.base64Video
+            val videoFile = prepared?.videoFile
             val transcribeVideoAudio = activeRemoteProvider == RemoteProvider.LEMONADE &&
                 prepared?.includesExtractedVideoAudio == true && encodedAudio != null &&
                 availableModelsSource == modelSource &&
@@ -859,7 +860,7 @@ class OllamaViewModel(
                         userTextForDeviceTime = deviceTimeUserText,
                         base64Images = encodedImages,
                         base64Wav = encodedAudio.takeUnless { transcribeVideoAudio },
-                        base64Mp4 = encodedVideo,
+                        videoFile = videoFile,
                         includesExtractedVideoAudio = !transcribeVideoAudio && prepared?.includesExtractedVideoAudio == true,
                         history = remoteMessages.dropLast(1),
                         maxOutputTokens = remoteTokenBudget.effectiveOutputTokens,
@@ -888,7 +889,7 @@ class OllamaViewModel(
                     if (isLiveConversation && !useCodex) generateLiveAnswer(
                         isCurrent = { remoteRequests.isActive(requestGeneration) },
                         timeouts = LiveAnswerTimeouts.forRemote(
-                            hasMedia = encodedImages.isNotEmpty() || encodedAudio != null || encodedVideo != null,
+                            hasMedia = encodedImages.isNotEmpty() || encodedAudio != null || videoFile != null,
                         ),
                         shouldRetry = { failure ->
                             when ((failure as? RemoteResponseException)?.reason) {
@@ -1134,7 +1135,7 @@ class OllamaViewModel(
         userTextForDeviceTime: String?,
         base64Images: List<String>,
         base64Wav: String?,
-        base64Mp4: String?,
+        videoFile: File?,
         includesExtractedVideoAudio: Boolean,
         history: List<OllamaChatMessage>,
         maxOutputTokens: Int,
@@ -1150,7 +1151,8 @@ class OllamaViewModel(
         val progress = requestProgress.progress
         val sourceConfig = provider.toOpenAiCompatibleConfig(baseUrl, connectionSettings)
         val request = buildOpenAiCompatibleChatRequest(
-            model, prompt, base64Images, base64Wav, base64Mp4, includesExtractedVideoAudio,
+            model, prompt, base64Images, base64Wav, STREAMED_MP4_DATA.takeIf { videoFile != null },
+            includesExtractedVideoAudio,
         )
         val messages = JSONArray()
         for (message in history) messages.put(JSONObject().put("role", message.role).put("content", message.content))
@@ -1204,7 +1206,7 @@ class OllamaViewModel(
         var terminal: OpenAiCompatibleStreamChunk
         while (true) {
             terminal = withOpenAiCompatibleChatResponse(
-                transportProvider, config, request, base64Mp4 != null, requestGeneration, liveAttempt,
+                transportProvider, config, request, videoFile, requestGeneration, liveAttempt,
                 responseBudget,
             ) { response ->
                 collector.collect(response::readLine)
@@ -1259,7 +1261,7 @@ class OllamaViewModel(
         }
     }
 
-    private fun transcribeLemonadeVideoAudio(
+    private suspend fun transcribeLemonadeVideoAudio(
         baseUrl: String,
         model: String,
         base64Wav: String,
@@ -1269,7 +1271,7 @@ class OllamaViewModel(
         val request = buildLemonadeVideoAudioTranscriptionRequest(model, base64Wav)
         return withOpenAiCompatibleChatResponse(
             RemoteProvider.LEMONADE, RemoteProvider.LEMONADE.toOpenAiCompatibleConfig(baseUrl, connection),
-            request, hasVideo = false, requestGeneration,
+            request, videoFile = null, requestGeneration,
         ) { body ->
             val response = parseRemoteResponseJson(body.readText())
             if (!response.isNull("error")) throw RemoteResponseException(RemoteResponseException.Reason.SERVER_ERROR)
@@ -1281,17 +1283,21 @@ class OllamaViewModel(
         }
     }
 
-    private fun <T> withOpenAiCompatibleChatResponse(
+    private suspend fun <T> withOpenAiCompatibleChatResponse(
         provider: RemoteProvider,
         config: OpenAiCompatibleConfig,
         request: JSONObject,
-        hasVideo: Boolean,
+        videoFile: File?,
         requestGeneration: Long,
         liveAttempt: LiveAnswerAttempt? = null,
         responseBudget: RemoteInferenceResponseBudget = RemoteInferenceResponseBudget(),
         readResponse: (RemoteInferenceResponse) -> T,
     ): T {
-        remoteRequests.ensureActive(requestGeneration)
+        val ensureActive = {
+            remoteRequests.ensureActive(requestGeneration)
+            if (liveAttempt?.isCurrent?.invoke() == false) throw CancellationException("live answer stopped")
+        }
+        ensureActive()
         val client = when {
             liveAttempt?.timeouts == LiveAnswerTimeouts.REMOTE_MEDIA -> longInferenceHttpClient
             liveAttempt != null -> liveInferenceHttpClient
@@ -1300,29 +1306,34 @@ class OllamaViewModel(
         }
         val call = client.newCall(
             Request.Builder().url("${config.baseUrl}chat/completions").bearerToken(config.defaultApiKey)
-                .post(request.toString().encodeToByteArray().toRequestBody(jsonMediaType)).build(),
+                .post(request.toOpenAiCompatibleRequestBody(videoFile, ensureActive)).build(),
         )
         val cancelCall = call::cancel
         remoteRequests.registerCall(requestGeneration, cancelCall)
         try {
-            remoteRequests.ensureActive(requestGeneration)
-            if (liveAttempt?.isCurrent?.invoke() == false) throw CancellationException("live answer stopped")
-            return call.useInferenceResponse({ remoteRequests.ensureActive(requestGeneration) }) { response ->
-                val body = response.body?.let { RemoteInferenceResponse(it, responseBudget) }
-                if (response.isSuccessful) {
-                    return@useInferenceResponse readResponse(
-                        body ?: throw RemoteResponseException(RemoteResponseException.Reason.EMPTY_RESPONSE),
-                    )
-                }
-                val error = body?.readText().orEmpty()
-                if (hasVideo && response.code in 400..499 &&
-                    (error.contains("video input is not supported", ignoreCase = true) ||
-                        error.contains("unsupported content[].type", ignoreCase = true) ||
-                        error.contains("video decoding is not supported", ignoreCase = true))
-                ) {
-                    throw RemoteResponseException(RemoteResponseException.Reason.VIDEO_UNSUPPORTED, response.code)
-                }
-                throw remoteHttpResponseException(response.code, error)
+            return suspendCancellableCoroutine { continuation ->
+                // The call runs on IO. Cancellation also closes a socket blocked during upload.
+                continuation.invokeOnCancellation { cancelCall() }
+                continuation.resumeWith(runCatching {
+                    ensureActive()
+                    call.useInferenceResponse(ensureActive) { response ->
+                        val body = response.body?.let { RemoteInferenceResponse(it, responseBudget) }
+                        if (response.isSuccessful) {
+                            return@useInferenceResponse readResponse(
+                                body ?: throw RemoteResponseException(RemoteResponseException.Reason.EMPTY_RESPONSE),
+                            )
+                        }
+                        val error = body?.readText().orEmpty()
+                        if (videoFile != null && response.code in 400..499 &&
+                            (error.contains("video input is not supported", ignoreCase = true) ||
+                                error.contains("unsupported content[].type", ignoreCase = true) ||
+                                error.contains("video decoding is not supported", ignoreCase = true))
+                        ) {
+                            throw RemoteResponseException(RemoteResponseException.Reason.VIDEO_UNSUPPORTED, response.code)
+                        }
+                        throw remoteHttpResponseException(response.code, error)
+                    }
+                })
             }
         } catch (failure: IOException) {
             throw failure.toRemoteResponseException()

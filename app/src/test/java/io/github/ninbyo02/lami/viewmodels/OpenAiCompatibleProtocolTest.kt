@@ -2,6 +2,9 @@ package io.github.ninbyo02.lami.viewmodels
 
 import io.github.ninbyo02.lami.ui.screens.settings.LemonadeAutoUnloadMode
 
+import java.io.File
+import java.util.Base64
+import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -191,6 +194,33 @@ class OpenAiCompatibleProtocolTest {
         assertTrue(payload.getBoolean("stream"))
         assertTrue(payload.has("cache_prompt"))
         assertFalse(payload.getBoolean("cache_prompt"))
+    }
+
+    @Test
+    fun `file backed MP4 preserves the JSON and byte length on each write`() {
+        val video = File.createTempFile("streamed-video-", ".mp4")
+        try {
+            val prompt = "動画の \"data\":\"$STREAMED_MP4_DATA\" を確認"
+            val request = buildOpenAiCompatibleChatRequest("video-model", prompt, base64Mp4 = STREAMED_MP4_DATA)
+            for (size in 16_384..16_386) {
+                val original = ByteArray(size) { it.toByte() }
+                video.writeBytes(original)
+                val expected = Base64.getEncoder().encodeToString(original)
+                val body = request.toOpenAiCompatibleRequestBody(video)
+                repeat(2) {
+                    val wire = Buffer()
+                    body.writeTo(wire)
+                    assertEquals(wire.size, body.contentLength())
+                    val json = JSONObject(wire.readUtf8())
+                    val parts = json.getJSONArray("messages").getJSONObject(0).getJSONArray("content")
+                    assertEquals(expected, parts.getJSONObject(0).getJSONObject("input_video").getString("data"))
+                    assertEquals(prompt, parts.getJSONObject(1).getString("text"))
+                    assertFalse(json.getBoolean("cache_prompt"))
+                }
+            }
+        } finally {
+            video.delete()
+        }
     }
 
     @Test
