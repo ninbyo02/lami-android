@@ -8,7 +8,9 @@ import io.github.ninbyo02.lami.geniex.ComputeTarget
 import io.github.ninbyo02.lami.geniex.GENIEX_NPU_COMPATIBILITY_REVISION
 import io.github.ninbyo02.lami.geniex.GgufModelPolicy
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -35,6 +37,7 @@ internal class GenieXNpuCompatibilityMigration(context: Context) : DataMigration
         if (models != null) {
             var changed = false
             for (path in models.keys()) {
+                ensureActive()
                 val entry = models.optJSONObject(path) ?: continue
                 if (!entry.needsCompatibilityRefresh()) continue
                 if (!entry.optBoolean("canRequestNpu")) {
@@ -42,7 +45,10 @@ internal class GenieXNpuCompatibilityMigration(context: Context) : DataMigration
                         val file = File(path).canonicalFile
                         file.toPath().startsWith(modelRoot.toPath()) && file.isFile &&
                             GgufModelPolicy.requireUsableModel(file, ComputeTarget.CPU)
-                    }.getOrDefault(false)
+                    }.getOrElse { failure ->
+                        if (failure is CancellationException) throw failure
+                        false
+                    }
                     entry.put("canRequestNpu", compatible)
                 }
                 entry.put("npuCompatibilityRevision", GENIEX_NPU_COMPATIBILITY_REVISION)
