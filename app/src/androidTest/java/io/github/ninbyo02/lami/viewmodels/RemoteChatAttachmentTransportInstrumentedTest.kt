@@ -3,7 +3,9 @@ package io.github.ninbyo02.lami.viewmodels
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
+import android.os.Debug
 import android.util.Base64
+import android.util.Log
 import androidx.lifecycle.ViewModelStore
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -19,22 +21,36 @@ import io.github.ninbyo02.lami.db.repository.ChatRepository
 import io.github.ninbyo02.lami.db.repository.ModelPreferenceRepository
 import io.github.ninbyo02.lami.ui.components.InferenceTarget
 import io.github.ninbyo02.lami.ui.screens.settings.SettingsPreferences
+import io.github.ninbyo02.lami.util.ChatAttachmentVideoPreparer
+import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.DataInputStream
+import java.io.EOFException
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
+import java.io.RandomAccessFile
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketException
 import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.DigestOutputStream
+import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.LockSupport
+import kotlin.concurrent.thread
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -238,6 +254,158 @@ class RemoteChatAttachmentTransportInstrumentedTest {
         }
     }
 
+    @Test
+    fun videoAtSizeLimitReachesLemonadeWithBoundedHeapAllocation() = runBlocking {
+        withVideoAtSizeLimit { video ->
+            val digest = MessageDigest.getInstance("SHA-256")
+            java.util.Base64.getEncoder().wrap(DigestOutputStream(OutputStream.nullOutputStream(), digest)).use { output ->
+                video.inputStream().use { it.copyTo(output) }
+            }
+            val expectedDigest = Base64.encodeToString(digest.digest(), Base64.NO_WRAP)
+            LoopbackBackend(readChatBody = ::readLargeVideoRequest).use { server ->
+                withAttachmentViewModel(server, RemoteProvider.LEMONADE) { viewModel ->
+                    val baseline = usedHeap()
+                    val peak = AtomicLong(baseline)
+                    val sampler = thread(name = "video-upload-heap") {
+                        while (!Thread.currentThread().isInterrupted) {
+                            peak.accumulateAndGet(usedHeap(), ::maxOf)
+                            LockSupport.parkNanos(2_000_000)
+                        }
+                    }
+                    val before = artAllocatedBytes()
+                    try {
+                        withTimeout(30_000) {
+                            withContext(Dispatchers.Main) {
+                                viewModel.sendPrompt(PROMPT, MODEL, context = context, videoAttachmentUri = Uri.fromFile(video))
+                            }
+                        }
+                    } finally {
+                        sampler.interrupt()
+                        sampler.join()
+                    }
+                    val allocated = artAllocatedBytes() - before
+                    Log.i("LamiVideoUpload", "videoBytes=${video.length()} heapLimit=${Runtime.getRuntime().maxMemory()} " +
+                        "baselineHeap=$baseline peakHeap=${peak.get()} allocatedBytes=$allocated")
+                    assertEquals(UiState.Success(REPLY), viewModel.uiState.value)
+                    assertTrue("Allocated $allocated bytes for the upload", allocated in 1L until video.length())
+                    val upload = checkNotNull(server.chatRequests.poll(2, TimeUnit.SECONDS))
+                    assertEquals("/api/v1/chat/completions", upload.path)
+                    assertFalse(upload.headers.containsKey("transfer-encoding"))
+                    val parts = upload.body.getJSONArray("messages").getJSONObject(0).getJSONArray("content")
+                    val sentVideo = parts.getJSONObject(0).getJSONObject("input_video")
+                    assertEquals("mp4", sentVideo.getString("format"))
+                    assertEquals(expectedDigest, sentVideo.getString("data"))
+                    assertEquals(PROMPT, parts.getJSONObject(1).getString("text"))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun cancellingAnUploadStopsTheSocketAndDeletesTheUnretainedVideo() = runBlocking {
+        val bodyStarted = CompletableDeferred<Int>()
+        val bodyReceived = CompletableDeferred<Int>()
+        val allowRead = CountDownLatch(1)
+        LoopbackBackend(readChatBody = { input, length ->
+            val buffer = ByteArray(64 * 1024)
+            input.readFully(buffer)
+            bodyStarted.complete(length)
+            check(allowRead.await(15, TimeUnit.SECONDS))
+            var received = buffer.size
+            try {
+                while (received < length) {
+                    val read = input.read(buffer, 0, minOf(buffer.size, length - received))
+                    if (read < 0) break
+                    received += read
+                }
+            } catch (_: SocketException) {
+                // A cancelled upload can reset the socket instead of ending the stream cleanly.
+            }
+            bodyReceived.complete(received)
+            throw EOFException("Stopped test upload")
+        }).use { server ->
+            withVideoAtSizeLimit { video ->
+                withAttachmentViewModel(server, RemoteProvider.LEMONADE) { viewModel ->
+                    val attachments = context.filesDir.resolve("chat_attachments")
+                    val before = attachments.listFiles().orEmpty().toSet()
+                    val upload = launch(Dispatchers.Main) {
+                        viewModel.sendPrompt(PROMPT, MODEL, context = context, videoAttachmentUri = Uri.fromFile(video))
+                    }
+                    try {
+                        val length = withTimeout(15_000) { bodyStarted.await() }
+                        assertTrue(length > video.length())
+                        // Cancel the sending coroutine while the server has stopped reading.
+                        upload.cancel()
+                        withTimeout(5_000) { upload.join() }
+                        assertFalse(viewModel.hasActiveRemoteRequest())
+                        assertEquals(before, attachments.listFiles().orEmpty().toSet())
+                        allowRead.countDown()
+                        assertTrue(withTimeout(5_000) { bodyReceived.await() } < length)
+                    } finally {
+                        allowRead.countDown()
+                        upload.cancel()
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun withVideoAtSizeLimit(test: suspend (File) -> Unit) {
+        val video = File.createTempFile("remote-video-limit-", ".mp4", context.cacheDir)
+        try {
+            context.resources.openRawResource(R.raw.lemonade_video_probe).use { input ->
+                video.outputStream().use { input.copyTo(it) }
+            }
+            val size = ChatAttachmentVideoPreparer.MAX_BYTES
+            // A valid MP4 free-space box pads the bundled video to the exact size limit.
+            RandomAccessFile(video, "rw").use {
+                it.seek(it.length())
+                it.writeInt(size - it.length().toInt())
+                it.writeBytes("free")
+                it.setLength(size.toLong())
+            }
+            test(video)
+        } finally {
+            video.delete()
+        }
+    }
+
+    private fun readLargeVideoRequest(input: DataInputStream, length: Int): JSONObject {
+        val field = "\"input_video\":{\"data\":\""
+        val prefix = ByteArrayOutputStream()
+        var matched = 0
+        while (matched < field.length) {
+            check(prefix.size() < 32 * 1024)
+            val next = input.readUnsignedByte()
+            prefix.write(next)
+            matched = when (next) {
+                field[matched].code -> matched + 1
+                field.first().code -> 1
+                else -> 0
+            }
+        }
+        val encodedSize = (ChatAttachmentVideoPreparer.MAX_BYTES + 2) / 3 * 4
+        val suffixSize = length - prefix.size() - encodedSize
+        check(suffixSize in 1..32 * 1024)
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(16 * 1024)
+        var remaining = encodedSize
+        while (remaining > 0) {
+            val count = minOf(remaining, buffer.size)
+            input.readFully(buffer, 0, count)
+            digest.update(buffer, 0, count)
+            remaining -= count
+        }
+        val suffix = ByteArray(suffixSize).also(input::readFully)
+        // Keep only the digest in the test server's JSON to avoid measuring its copy of the video.
+        val data = Base64.encodeToString(digest.digest(), Base64.NO_WRAP)
+        return JSONObject(prefix.toString(Charsets.UTF_8.name()) + data + suffix.toString(Charsets.UTF_8))
+    }
+
+    private fun usedHeap(): Long = Runtime.getRuntime().let { it.totalMemory() - it.freeMemory() }
+
+    private fun artAllocatedBytes(): Long = checkNotNull(Debug.getRuntimeStat("art.gc.bytes-allocated")).toLong()
+
     private suspend fun captureRequest(
         provider: RemoteProvider,
         includeAudio: Boolean,
@@ -248,14 +416,10 @@ class RemoteChatAttachmentTransportInstrumentedTest {
         soundtrackTranscript: String? = null,
         onPrepared: suspend () -> Unit = {},
         assertRequest: (ChatRequest) -> Unit,
-    ) = LoopbackBackend(soundtrackTranscript).use { server ->
-        val settings = SettingsPreferences(context)
-        val previousProvider = settings.remoteProviderFlow.first()
-        val previousInferenceTarget = settings.inferenceTargetFlow.first()
-        val previousBaseUrl = RetrofitClient.currentBaseUrl()
-        val chatDatabase = Room.inMemoryDatabaseBuilder(context, ChatDatabase::class.java).build()
-        val appDatabase = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
-        val viewModels = ViewModelStore()
+    ) = LoopbackBackend(
+        soundtrackTranscript,
+        advertiseModel = provider == RemoteProvider.OPENAI_COMPATIBLE && includeAudio,
+    ).use { server ->
         val image = File.createTempFile("remote-attachment-", ".png", context.cacheDir)
         val audio = File.createTempFile("remote-attachment-", ".wav", context.cacheDir)
         val video = if (includeVideo) File.createTempFile("remote-attachment-", ".mp4", context.cacheDir) else null
@@ -271,6 +435,68 @@ class RemoteChatAttachmentTransportInstrumentedTest {
                 writePng(image)
             }
             if (includeAudio) writeStereoWav(audio)
+            withAttachmentViewModel(server, provider, transcribesVideoAudioSeparately) { viewModel ->
+                val callbacks = mutableListOf<String>()
+                withTimeout(15_000) {
+                    withContext(Dispatchers.Main) {
+                        viewModel.sendPrompt(
+                            prompt = if (includeVideo) "" else PROMPT,
+                            model = MODEL,
+                            attachmentUris = if (includeVideo) emptyList() else listOf(Uri.fromFile(image)),
+                            context = context,
+                            audioUri = if (includeAudio) Uri.fromFile(audio) else null,
+                            videoAttachmentUri = video?.let(Uri::fromFile),
+                            includeVideoAudio = includeVideoAudio,
+                            onRequestPrepared = { uriStrings ->
+                                savedAttachments += requireNotNull(uriStrings).map { File(URI(it)) }
+                                callbacks += "attachments saved"
+                                onPrepared()
+                            },
+                            onInferenceStarting = { callbacks += "inference started" },
+                        )
+                    }
+                }
+                assertEquals(listOf("attachments saved", "inference started"), callbacks)
+                assertEquals(if (includeAudio) 2 else 1, savedAttachments.size)
+                assertTrue(savedAttachments.all(File::isFile))
+                assertEquals(
+                    previouslyExtractedAudio.toSet(),
+                    preparedAudioDirectory.listFiles().orEmpty().filter { it.name.endsWith("_動画音声.wav") }.toSet(),
+                )
+                assertEquals(UiState.Success(REPLY, preserveMarkdown = provider == RemoteProvider.OLLAMA), viewModel.uiState.value)
+                if (soundtrackTranscript != null) {
+                    val transcription = checkNotNull(server.chatRequests.poll(2, TimeUnit.SECONDS)) {
+                        "No soundtrack transcription request for $provider"
+                    }
+                    assertSoundtrackTranscriptionRequest(transcription)
+                }
+                val request = checkNotNull(server.chatRequests.poll(2, TimeUnit.SECONDS)) { "No chat request for $provider" }
+                assertEquals(MODEL, request.body.getString("model"))
+                assertRequest(request)
+                assertTrue("Unexpected extra chat requests", server.chatRequests.isEmpty())
+            }
+        } finally {
+            savedAttachments.forEach(File::delete)
+            image.delete()
+            audio.delete()
+            video?.delete()
+        }
+    }
+
+    private suspend fun withAttachmentViewModel(
+        server: LoopbackBackend,
+        provider: RemoteProvider,
+        transcribesVideoAudioSeparately: Boolean = false,
+        test: suspend (OllamaViewModel) -> Unit,
+    ) {
+        val settings = SettingsPreferences(context)
+        val previousProvider = settings.remoteProviderFlow.first()
+        val previousInferenceTarget = settings.inferenceTargetFlow.first()
+        val previousBaseUrl = RetrofitClient.currentBaseUrl()
+        val chatDatabase = Room.inMemoryDatabaseBuilder(context, ChatDatabase::class.java).build()
+        val appDatabase = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        val viewModels = ViewModelStore()
+        try {
             settings.saveRemoteProvider(provider)
             settings.saveInferenceTarget(InferenceTarget.SERVER)
             RetrofitClient.initialize(testBaseUrl(server.origin))
@@ -294,44 +520,7 @@ class RemoteChatAttachmentTransportInstrumentedTest {
                 viewModel.selectedModel.first { it == MODEL }
                 viewModel.isLoadingModels.first { !it }
             }
-            val callbacks = mutableListOf<String>()
-            withTimeout(15_000) {
-                withContext(Dispatchers.Main) {
-                    viewModel.sendPrompt(
-                        prompt = if (includeVideo) "" else PROMPT,
-                        model = MODEL,
-                        attachmentUris = if (includeVideo) emptyList() else listOf(Uri.fromFile(image)),
-                        context = context,
-                        audioUri = if (includeAudio) Uri.fromFile(audio) else null,
-                        videoAttachmentUri = video?.let(Uri::fromFile),
-                        includeVideoAudio = includeVideoAudio,
-                        onRequestPrepared = { uriStrings ->
-                            savedAttachments += requireNotNull(uriStrings).map { File(URI(it)) }
-                            callbacks += "attachments saved"
-                            onPrepared()
-                        },
-                        onInferenceStarting = { callbacks += "inference started" },
-                    )
-                }
-            }
-            assertEquals(listOf("attachments saved", "inference started"), callbacks)
-            assertEquals(if (includeAudio) 2 else 1, savedAttachments.size)
-            assertTrue(savedAttachments.all(File::isFile))
-            assertEquals(
-                previouslyExtractedAudio.toSet(),
-                preparedAudioDirectory.listFiles().orEmpty().filter { it.name.endsWith("_動画音声.wav") }.toSet(),
-            )
-            assertEquals(UiState.Success(REPLY), viewModel.uiState.value)
-            if (soundtrackTranscript != null) {
-                val transcription = checkNotNull(server.chatRequests.poll(2, TimeUnit.SECONDS)) {
-                    "No soundtrack transcription request for $provider"
-                }
-                assertSoundtrackTranscriptionRequest(transcription)
-            }
-            val request = checkNotNull(server.chatRequests.poll(2, TimeUnit.SECONDS)) { "No chat request for $provider" }
-            assertEquals(MODEL, request.body.getString("model"))
-            assertRequest(request)
-            assertTrue("Unexpected extra chat requests", server.chatRequests.isEmpty())
+            test(viewModel)
         } finally {
             withContext(Dispatchers.Main) { viewModels.clear() }
             chatDatabase.close()
@@ -339,10 +528,6 @@ class RemoteChatAttachmentTransportInstrumentedTest {
             settings.saveRemoteProvider(previousProvider)
             settings.saveInferenceTarget(previousInferenceTarget)
             RetrofitClient.initialize(testBaseUrl(previousBaseUrl))
-            savedAttachments.forEach(File::delete)
-            image.delete()
-            audio.delete()
-            video?.delete()
         }
     }
 
@@ -410,6 +595,7 @@ class RemoteChatAttachmentTransportInstrumentedTest {
         private val soundtrackTranscript: String? = null,
         private val advertiseModel: Boolean = false,
         private val beforeStreamEnd: (() -> Unit)? = null,
+        private val readChatBody: ((DataInputStream, Int) -> JSONObject)? = null,
         private val streamingReply: (JSONObject) -> String = { REPLY },
     ) : Closeable {
         private val socket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
@@ -431,7 +617,7 @@ class RemoteChatAttachmentTransportInstrumentedTest {
 
         private fun respond(client: Socket) {
             client.soTimeout = 5_000
-            val input = DataInputStream(client.getInputStream())
+            val input = DataInputStream(client.getInputStream().buffered())
             val requestLine = readLine(input).split(' ')
             require(requestLine.size == 3)
             val path = requestLine[1]
@@ -442,11 +628,15 @@ class RemoteChatAttachmentTransportInstrumentedTest {
                 headers[line.substringBefore(':').lowercase()] = line.substringAfter(':').trim()
             }
             val length = headers["content-length"]?.toInt() ?: 0
-            require(length in 0..524_288)
-            val requestBody = ByteArray(length).also(input::readFully).toString(Charsets.UTF_8)
             val isOllama = path == "/api/chat"
             val isChat = isOllama || path.endsWith("/chat/completions")
-            val chatBody = if (isChat) JSONObject(requestBody) else null
+            val chatBody = if (isChat && readChatBody != null) {
+                readChatBody.invoke(input, length)
+            } else {
+                require(length in 0..524_288)
+                val requestBody = ByteArray(length).also(input::readFully)
+                if (isChat) JSONObject(requestBody.toString(Charsets.UTF_8)) else null
+            }
             if (chatBody != null) chatRequests.add(ChatRequest(path, headers, chatBody))
             val isCompatibleStream = !isOllama && chatBody?.optBoolean("stream") == true
             val streamText = chatBody?.takeIf { isOllama || isCompatibleStream }?.let { JSONObject.quote(streamingReply(it)) }
@@ -459,7 +649,7 @@ class RemoteChatAttachmentTransportInstrumentedTest {
                     val content = JSONObject.quote(soundtrackTranscript.orEmpty())
                     """{"model":"$MODEL","choices":[{"message":{"role":"assistant","content":$content},"finish_reason":"stop"}]}"""
                 }
-                advertiseModel && path == "/v1/models" -> """{"data":[{"id":"$MODEL","context_length":32768}]}"""
+                advertiseModel && path == "/v1/models" -> """{"data":[{"id":"$MODEL","context_length":32768,"object":"model","owned_by":"llamacpp","meta":{}}]}"""
                 else -> """{"parameters":"num_ctx 4096","data":[],"models":[]}"""
             }.toByteArray(Charsets.UTF_8)
             val type = when {
