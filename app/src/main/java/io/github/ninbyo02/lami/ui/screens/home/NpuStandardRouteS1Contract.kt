@@ -1,5 +1,6 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import io.github.ninbyo02.lami.npu.Qairt244NpuOutputSanitizer
 import java.util.Locale
 
 internal data class NpuStandardRouteS1Timing(
@@ -139,7 +140,13 @@ internal data class NpuStandardRouteS1Result(
         get() = outputQualityCandidate.reason
 
     val preparedOutput: String
-        get() = stripLeadingPromptEchoForDisplay(outputQualityCandidate.preparedOutput)
+        get() = stripLeadingPromptEchoForDisplay(
+            if (verifiedConversationApiOutput) {
+                Qairt244NpuOutputSanitizer.stripTemplateTokens(sanitizedOutput).trim('\r', '\n')
+            } else {
+                outputQualityCandidate.preparedOutput
+            },
+        )
 
     private val verifiedConversationApiOutput: Boolean
         get() = conversationApiUsed &&
@@ -170,22 +177,8 @@ internal data class NpuStandardRouteS1Result(
     private fun stripLeadingPromptEchoForDisplay(text: String): String {
         val prompt = inputPrompt.trim()
         if (prompt.isBlank() || text.isBlank()) return text
-        val normalizedText = text
-            .replace("\\r\\n", "\n")
-            .replace("\\n", "\n")
-            .replace("\r\n", "\n")
-            .replace('\r', '\n')
-        val lines = normalizedText.lines()
-        val firstMeaningfulIndex = lines.indexOfFirst { it.trim().isNotEmpty() }
-        if (firstMeaningfulIndex < 0) return normalizedText
-        val firstMeaningfulLine = lines[firstMeaningfulIndex].trim().trimStart('>').trim()
-        if (firstMeaningfulLine != prompt) return normalizedText
-        val remainingLines = lines.drop(firstMeaningfulIndex + 1)
-        if (remainingLines.none { it.trim().isNotEmpty() }) return normalizedText
-        return remainingLines
-            .dropWhile { it.trim().isEmpty() }
-            .joinToString("\n")
-            .trim()
+        val displayText = if (verifiedConversationApiOutput) text else Qairt244NpuOutputSanitizer.decodeEscapedNewlines(text)
+        return Qairt244NpuOutputSanitizer.stripLeadingPromptEcho(displayText, prompt)
     }
 
     val successCriteriaMet: Boolean

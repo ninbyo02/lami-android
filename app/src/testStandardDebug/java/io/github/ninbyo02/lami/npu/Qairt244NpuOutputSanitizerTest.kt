@@ -7,6 +7,75 @@ import org.junit.Test
 
 class Qairt244NpuOutputSanitizerTest {
     @Test
+    fun `preserves literal escapes tokens and whitespace in fenced code`() {
+        val code = listOf(
+            "~~~~python",
+            "    print(\"\\n \\r\\n <end_of_turn> 日 本\")  ",
+            "```",
+            "",
+            "",
+            "    print(\"<start_of_turn>user\")",
+            "~~~~",
+        ).joinToString("\r\n")
+        val raw = "<start_of_turn>model\n$code\n<end_of_turn>"
+
+        val result = Qairt244NpuOutputSanitizer.sanitize(raw, "コードを示して")
+
+        assertEquals(code, result.sanitizedOutput)
+        assertEquals(2, result.removedTemplateTokenCount)
+        assertTrue(result.codeBlockDetected)
+        assertFalse(result.codeFenceCompleted)
+    }
+
+    @Test
+    fun `preserves markdown structure and inline literals while removing an outer token`() {
+        val markdown = listOf(
+            "> 引用文の \\n と <end_of_turn>",
+            ">",
+            ">> 日本語と한국어",
+            "",
+            "---",
+            "",
+            "- 親",
+            "  - 子  ",
+            "    続き",
+            "",
+            "同じ段落です。",
+            "",
+            "同じ段落です。",
+            "",
+            "表記は ``a`\\n <end_of_turn> 日 本`` です。",
+            "[参照](https://example.test/\\name)",
+        ).joinToString("\n")
+
+        val result = Qairt244NpuOutputSanitizer.sanitize("$markdown\n<end_of_turn>", "マークダウンを示して")
+
+        assertEquals(markdown, result.sanitizedOutput)
+        assertEquals(1, result.removedTemplateTokenCount)
+    }
+
+    @Test
+    fun `completes a truncated quoted fence with its original delimiter`() {
+        val raw = "> ~~~~python\n>     print(\"\\n 日 本\")  "
+
+        val result = Qairt244NpuOutputSanitizer.sanitize(raw, "コードを示して")
+
+        assertEquals("$raw\n> ~~~~", result.sanitizedOutput)
+        assertTrue(result.codeBlockDetected)
+        assertTrue(result.codeFenceCompleted)
+    }
+
+    @Test
+    fun `keeps literal markers inside prose`() {
+        val raw = "文字列 <end_of_turn> は会話の終端を表します。"
+
+        val result = Qairt244NpuOutputSanitizer.sanitize(raw, "記号を説明して")
+
+        assertEquals(raw, result.sanitizedOutput)
+        assertFalse(result.sanitizerApplied)
+    }
+
+    @Test
     fun `removes end of turn token`() {
         val result = Qairt244NpuOutputSanitizer.sanitize("こんにちは！<end_of_turn>", "こんにちは")
 
