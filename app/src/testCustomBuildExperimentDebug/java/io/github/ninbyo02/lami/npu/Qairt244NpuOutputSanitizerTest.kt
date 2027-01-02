@@ -79,7 +79,7 @@ class Qairt244NpuOutputSanitizerCodeAwareTest {
             prompt = "こんにちは",
         )
 
-        assertEquals("こんにちは！何かお手伝いできますか？", result.sanitizedOutput)
+        assertEquals("> こんにちは！何かお手伝いできますか？", result.sanitizedOutput)
         assertTrue(result.removedPromptEcho)
         assertTrue(result.removedTemplateTokenCount > 0)
         assertFalse(result.codeBlockDetected)
@@ -120,7 +120,7 @@ class Qairt244NpuOutputSanitizerCodeAwareTest {
     }
 
     @Test
-    fun `preserves greater than prefix inside code block only`() {
+    fun `preserves greater than prefixes in quotes and code`() {
         val result = Qairt244NpuOutputSanitizer.sanitize(
             rawOutput = """
                 > 説明です。
@@ -135,7 +135,7 @@ class Qairt244NpuOutputSanitizerCodeAwareTest {
 
         assertEquals(
             """
-            説明です。
+            > 説明です。
 
             ```python
             def quote():

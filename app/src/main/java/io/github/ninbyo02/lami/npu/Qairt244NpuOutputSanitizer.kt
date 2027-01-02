@@ -1,31 +1,39 @@
 package io.github.ninbyo02.lami.npu
 
 import io.github.ninbyo02.lami.math.isStandaloneLatexDisplayDelimiter
+import io.github.ninbyo02.lami.ui.text.fencedMarkdownCodeRanges
+import io.github.ninbyo02.lami.ui.text.mapMarkdownProse
 
 internal object Qairt244NpuOutputSanitizer {
-    private val templateTokenPatterns = listOf(
-        Regex("<start_of_turn>\\s*(?:user|model)?", RegexOption.IGNORE_CASE),
-        Regex("</\\s*start_of_turn\\s*>?", RegexOption.IGNORE_CASE),
-        Regex("<end_of_turn>", RegexOption.IGNORE_CASE),
-        Regex("<\\s*end_of_turn\\s*>?", RegexOption.IGNORE_CASE),
-        Regex("</\\s*end_of_turn\\s*>?", RegexOption.IGNORE_CASE),
-        Regex("<\\|turn>\\s*(?:system|user|model)?", RegexOption.IGNORE_CASE),
-        Regex("<turn\\|>", RegexOption.IGNORE_CASE),
-        Regex("<\\|channel>\\s*(?:analysis|final)?", RegexOption.IGNORE_CASE),
-        Regex("<channel\\|>", RegexOption.IGNORE_CASE),
-        Regex("<end\\b[^\\n>]*(?:>|$)", RegexOption.IGNORE_CASE),
+    private val templateToken = listOf(
+        """<start_of_turn>(?:[ \t]*(?:user|model)(?:>|(?=[ \t]|$)))?""",
+        """</[ \t]*start_of_turn[ \t]*(?:>|(?=$))""",
+        """</?[ \t]*end_of_turn[ \t]*(?:>|(?=$))""",
+        """<\|turn>(?:[ \t]*(?:system|user|model))?""",
+        """<turn\|>""",
+        """<\|channel>(?:[ \t]*(?:analysis|final))?""",
+        """<channel\|>""",
+        """<end(?=[ \t]*$)""",
+    ).joinToString("|", "(?:", ")")
+    private val templateTokens = Regex("(?im)$templateToken")
+    private val edgeTemplateTokens = Regex(
+        "(?im)^(?:[ \t]*$templateToken)+[ \t]*(?:\r\n|\r|\n|$)|" +
+            "^(?:[ \t]*$templateToken)+|(?:$templateToken[ \t]*)+$",
     )
+    private val escapedNewline = Regex("""\\+r\\+n|\\+n""")
+    private val escapedStandaloneQuote = Regex("""\A>(?=\\+(?:r\\+)?n)""")
+    private val sourceLinePattern = Regex("""(?m)^[^\r\n]*""")
+    private val nextQuoteLine = Regex("""(?:\r\n?|\n)[ \t]*>""")
+    private val markdownBlockMarker = Regex("""^(?:#{1,6}(?:[ \t]|$)|[-*+][ \t]+|\d{1,9}[.)][ \t]+|[-*_]{3,}[ \t]*$)""")
     private val roleLinePattern = Regex("^(?:user|model|assistant|ユーザー|アシスタント)\\s*:?\\s*$", RegexOption.IGNORE_CASE)
     private val userPrefixPattern = Regex("^(?:user|ユーザー)\\s*:\\s*", RegexOption.IGNORE_CASE)
     private val assistantPrefixPattern = Regex("^(?:assistant|model|アシスタント)\\s*:\\s*", RegexOption.IGNORE_CASE)
-    private val turnBoundaryPattern = Regex("^-{3,}\\s*$")
     private val promptInstructionEchoPrefixes = listOf(
         "必ず日本語だけで",
         "日本語で最終回答だけ",
         "ユーザーの文を繰り返さず",
         "あなたは日本語だけで短く答える",
     )
-    private val codeFencePattern = Regex("^```[A-Za-z0-9_+.#-]*\\s*$")
 
     data class Result(
         val rawOutput: String,
@@ -37,47 +45,95 @@ internal object Qairt244NpuOutputSanitizer {
         val codeFenceCompleted: Boolean,
     )
 
-    fun decodeEscapedNewlines(value: String): String =
-        value
-            .replace(Regex("""\\+r\\+n"""), "\n")
-            .replace(Regex("""\\+n"""), "\n")
-            .replace("\r\n", "\n")
-            .replace('\r', '\n')
+    fun decodeEscapedNewlines(value: String): String {
+        if ("\\n" !in value) return value
+        return mapMarkdownProse(escapedStandaloneQuote.replace(value, "")) { prose ->
+            escapedNewline.replace(prose, "\n")
+        }
+    }
+
+    fun stripTemplateTokens(value: String, onRemoved: (Int) -> Unit = {}): String =
+        mapMarkdownProse(value) { prose -> stripProseTemplateTokens(prose, onRemoved) }
+
+    private fun stripProseTemplateTokens(value: String, onRemoved: (Int) -> Unit): String =
+        edgeTemplateTokens.replace(value) { match ->
+            onRemoved(templateTokens.findAll(match.value).count())
+            ""
+        }
 
     fun sanitize(rawOutput: String, prompt: String): Result {
         val normalizedRaw = decodeEscapedNewlines(rawOutput)
         var removedTemplateTokenCount = 0
-        var withoutTemplateTokens = normalizedRaw
-        templateTokenPatterns.forEach { pattern ->
-            val matches = pattern.findAll(withoutTemplateTokens).count()
-            if (matches > 0) {
-                removedTemplateTokenCount += matches
-                withoutTemplateTokens = pattern.replace(withoutTemplateTokens, "")
-            }
+        fun countTemplateTokens(removed: Int) {
+            removedTemplateTokenCount += removed
         }
+        val withoutTemplateTokens = stripTemplateTokens(normalizedRaw, ::countTemplateTokens)
 
         val promptEcho = prompt.trim()
         var removedPromptEcho = false
         val keptLines = mutableListOf<String>()
         var naturalTextStarted = false
-        val seenAssistantLines = mutableSetOf<String>()
-        var inCodeBlock = false
+        var removedLeadingDrift = false
+        var previousPlainLine: String? = null
+        var markdownDetected = false
         var codeBlockDetected = false
         var codeFenceCompleted = false
-        for (sourceLine in withoutTemplateTokens.lines()) {
-            if (inCodeBlock) {
-                val codeLine = sourceLine.trimEnd()
-                keptLines += codeLine
-                if (isCodeFence(codeLine)) {
-                    inCodeBlock = false
+        val fences = fencedMarkdownCodeRanges(withoutTemplateTokens).iterator()
+        var fence = if (fences.hasNext()) fences.next() else null
+        for (source in sourceLinePattern.findAll(withoutTemplateTokens)) {
+            val lineStart = source.range.first
+            if (fence != null && lineStart >= fence.endExclusive) {
+                fence = if (fences.hasNext()) fences.next() else null
+            }
+            if (fence != null && lineStart >= fence.start) {
+                if (lineStart == fence.start) {
+                    val block = withoutTemplateTokens.substring(fence.start, fence.endExclusive)
+                    val closingLine = fence.missingClosingLine
+                    keptLines += if (closingLine == null) {
+                        block
+                    } else {
+                        block + (if (block.endsWith('\n') || block.endsWith('\r')) "" else "\n") + closingLine
+                    }
+                    codeBlockDetected = true
+                    codeFenceCompleted = codeFenceCompleted || closingLine != null
+                    naturalTextStarted = true
+                    previousPlainLine = null
                 }
                 continue
             }
 
-            val line = sourceLine.trim().trimStart('>').trim()
+            val sourceLine = source.value
+            val trimmed = sourceLine.trim()
+            val unquoted = trimmed.removePrefix(">")
+            val legacyQuotePrefix = trimmed.startsWith('>') && !unquoted.startsWith('>') && (
+                unquoted.isEmpty() && !naturalTextStarted &&
+                    nextQuoteLine.matchAt(withoutTemplateTokens, source.range.last + 1) == null ||
+                    unquoted.firstOrNull()?.isWhitespace() == false &&
+                    (removedLeadingDrift || edgeTemplateTokens.containsMatchIn(unquoted))
+                )
+            val outputLine = if (legacyQuotePrefix) {
+                stripProseTemplateTokens(unquoted, ::countTemplateTokens)
+            } else {
+                sourceLine
+            }
+            val line = outputLine.trim()
             if (line.isEmpty()) {
-                if (sourceLine.trim().isNotEmpty()) removedTemplateTokenCount += 1
-                if (keptLines.isNotEmpty() && keptLines.last().isNotEmpty()) keptLines += ""
+                if (legacyQuotePrefix) removedTemplateTokenCount += 1
+                if (keptLines.isNotEmpty()) keptLines += outputLine
+                previousPlainLine = null
+                continue
+            }
+            if (line.startsWith('>') || outputLine.startsWith("    ") || outputLine.startsWith('\t')) {
+                if (line.startsWith('>') && !naturalTextStarted &&
+                    removedTemplateTokenCount > 0 && isPromptEcho(line, promptEcho)
+                ) {
+                    removedPromptEcho = true
+                    continue
+                }
+                keptLines += outputLine
+                markdownDetected = true
+                naturalTextStarted = true
+                previousPlainLine = null
                 continue
             }
             if (roleLinePattern.matches(line)) {
@@ -97,43 +153,44 @@ internal object Qairt244NpuOutputSanitizer {
                 if (isPromptEcho(withoutUserPrefix, promptEcho)) removedPromptEcho = true
                 continue
             }
-            if (turnBoundaryPattern.matches(line) && naturalTextStarted) break
             if (naturalTextStarted && promptInstructionEchoPrefixes.any(line::startsWith)) {
                 removedPromptEcho = true
                 break
             }
 
-            val assistantText = assistantPrefixPattern.replace(line, "").trim()
-            if (assistantText.isEmpty()) {
+            val assistantText = if (assistantPrefixPattern.containsMatchIn(line)) {
+                assistantPrefixPattern.replaceFirst(outputLine.trimStart(), "")
+            } else {
+                outputLine
+            }
+            val trimmedAssistantText = assistantText.trim()
+            if (trimmedAssistantText.isEmpty()) {
                 removedTemplateTokenCount += 1
                 continue
             }
-            if (isCodeFence(assistantText)) {
-                keptLines += assistantText
-                naturalTextStarted = true
-                codeBlockDetected = true
-                inCodeBlock = true
+            val isMarkdown = markdownBlockMarker.containsMatchIn(trimmedAssistantText) ||
+                trimmedAssistantText.any { it == '`' || it == '|' } || "](" in trimmedAssistantText ||
+                assistantText.endsWith("  ")
+            markdownDetected = markdownDetected || isMarkdown
+            if (!isMarkdown && !naturalTextStarted && isLeadingNonJapaneseDrift(trimmedAssistantText, promptEcho)) {
+                removedTemplateTokenCount += 1
+                removedLeadingDrift = true
                 continue
             }
-            if (!naturalTextStarted && isLeadingNonJapaneseDrift(assistantText, promptEcho)) {
+            val normalizedAssistantText = trimmedAssistantText.replace(Regex("\\s+"), " ")
+            if (!isMarkdown && previousPlainLine == normalizedAssistantText &&
+                !isStandaloneLatexDisplayDelimiter(trimmedAssistantText)
+            ) {
                 removedTemplateTokenCount += 1
                 continue
             }
-            val normalizedAssistantText = assistantText.replace(Regex("\\s+"), " ")
-            if (!seenAssistantLines.add(normalizedAssistantText) && !isStandaloneLatexDisplayDelimiter(assistantText)) {
-                removedTemplateTokenCount += 1
-                continue
-            }
+            previousPlainLine = normalizedAssistantText.takeUnless { isMarkdown }
             keptLines += assistantText
             naturalTextStarted = true
         }
 
-        if (inCodeBlock) {
-            keptLines += "```"
-            codeFenceCompleted = true
-        }
-
-        val sanitizedBeforeJapaneseSpaceNormalization = keptLines.joinToString("\n").trim()
+        val formatted = keptLines.dropLastWhile(String::isBlank).joinToString("\n")
+        val sanitizedBeforeJapaneseSpaceNormalization = if (markdownDetected || codeBlockDetected) formatted else formatted.trim()
         val withoutLeadingPromptEcho = stripLeadingPromptEcho(sanitizedBeforeJapaneseSpaceNormalization, promptEcho)
         if (withoutLeadingPromptEcho != sanitizedBeforeJapaneseSpaceNormalization) removedPromptEcho = true
         val withoutConstrainedRepetition = collapseConstrainedRepeatedAnswer(
@@ -145,22 +202,21 @@ internal object Qairt244NpuOutputSanitizer {
         return Result(rawOutput, sanitized, sanitizerApplied, removedTemplateTokenCount, removedPromptEcho, codeBlockDetected, codeFenceCompleted)
     }
 
-    private fun isCodeFence(line: String): Boolean = codeFencePattern.matches(line.trim())
-
-    private fun stripLeadingPromptEcho(value: String, prompt: String): String {
+    fun stripLeadingPromptEcho(value: String, prompt: String): String {
         if (prompt.isEmpty() || value.isBlank()) return value
-        val lines = value.lines()
-        val firstMeaningfulIndex = lines.indexOfFirst { it.trim().isNotEmpty() }
-        if (firstMeaningfulIndex < 0) return value
-        val firstMeaningfulLine = lines[firstMeaningfulIndex].trim().trimStart('>').trim()
-        if (!isPromptEcho(firstMeaningfulLine, prompt)) return value
-        val remainingLines = lines.drop(firstMeaningfulIndex + 1)
-        if (remainingLines.none { it.trim().isNotEmpty() }) return value
-        return remainingLines.dropWhile { it.trim().isEmpty() }.joinToString("\n").trim()
+        val lines = sourceLinePattern.findAll(value).filter { it.value.isNotBlank() }.iterator()
+        if (!lines.hasNext()) return value
+        val first = lines.next().value
+        if (first.trimStart().startsWith('>') || first.startsWith("    ") || first.startsWith('\t') ||
+            !isPromptEcho(first, prompt)
+        ) return value
+        return if (lines.hasNext()) value.substring(lines.next().range.first) else value
     }
 
     private fun collapseConstrainedRepeatedAnswer(value: String, prompt: String): String {
-        if (constrainedShortAnswerMarkers.none(prompt::contains) || '\n' in value) return value
+        if (constrainedShortAnswerMarkers.none(prompt::contains) || '\n' in value ||
+            value.startsWith("    ") || value.startsWith('\t') || value.trimStart().startsWith('>')
+        ) return value
         val words = value.trim().split(Regex("\\s+")).filter(String::isNotBlank)
         if (words.size !in 2..4 || words.distinct().size != 1) return value
         val answer = words.first()
@@ -170,6 +226,10 @@ internal object Qairt244NpuOutputSanitizer {
 
     fun normalizeJapaneseInternalSpaces(value: String): String {
         if (' ' !in value) return value
+        return mapMarkdownProse(value, ::normalizeJapaneseProseSpaces)
+    }
+
+    private fun normalizeJapaneseProseSpaces(value: String): String {
         val normalized = StringBuilder(value.length)
         var index = 0
         while (index < value.length) {

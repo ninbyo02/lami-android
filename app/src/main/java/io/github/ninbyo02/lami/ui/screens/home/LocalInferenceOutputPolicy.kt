@@ -257,7 +257,7 @@ internal object LocalInferenceOutputPolicy {
         val finalResponse = LocalInferenceResponseSanitizer.sanitize(
             rawOutput = response.orEmpty(),
             prompt = userPrompt,
-        ).sanitizedOutput.trim()
+        ).sanitizedOutput
         val rejectionReason = localInferenceResponseRejectionReason(
             userPrompt = userPrompt,
             response = finalResponse,
