@@ -1,7 +1,6 @@
 package io.github.ninbyo02.lami.db.repository
 
 import android.database.sqlite.SQLiteException
-import android.util.Log
 import androidx.room.withTransaction
 import io.github.ninbyo02.lami.codex.CodexHtmlMessage
 import io.github.ninbyo02.lami.db.ChatDatabase
@@ -18,11 +17,15 @@ import io.github.ninbyo02.lami.db.entity.MessageStatus
 import io.github.ninbyo02.lami.db.entity.TitleSource
 import io.github.ninbyo02.lami.task.saveTask
 import io.github.ninbyo02.lami.utils.AutoTitleGenerator
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 internal data class ChatHistory(val rows: List<Message>, val recentBodies: Map<Message, String>)
 internal data class DisplayedChatClaim(val chatId: Int, val previousChatId: Int?)
@@ -154,18 +157,13 @@ class ChatRepository private constructor(
         reply: String,
         imageUri: String? = null,
         replySourceSummary: String? = null,
-    ): Long {
+    ): Long = saveWithTitle {
         val insertedId = messageDao.insertCompletedTurn(
             Message(chatId = chatId, message = prompt, isSendbyMe = true, attachmentUriString = imageUri),
             Message(chatId = chatId, message = reply, isSendbyMe = false, localSourceSummary = replySourceSummary),
         )
-        try {
-            autoTitleFromHistory(chatId)
-        } catch (failure: SQLiteException) {
-            // The turn and its image have already committed. A title error must not prompt a duplicate save.
-            Log.w("ChatRepository", "Could not update title for completed turn", failure)
-        }
-        return insertedId
+        autoTitleFromHistory(chatId)
+        insertedId
     }
 
     suspend fun getMessageById(messageId: Int): Message? {
@@ -270,9 +268,27 @@ class ChatRepository private constructor(
         require(!message.isSendbyMe) {
             "insertAssistantMessageAndAutoTitleAndReturnId accepts assistant messages only"
         }
-        val insertedId = messageDao.insertMessageAndReturnId(message)
-        if (!titleChatFromCodexHtml(message)) autoTitleFromHistory(message.chatId)
-        return insertedId
+        return saveWithTitle {
+            val insertedId = messageDao.insertMessageAndReturnId(message)
+            if (!titleChatFromCodexHtml(message)) autoTitleFromHistory(message.chatId)
+            insertedId
+        }
+    }
+
+    private suspend fun saveWithTitle(save: suspend () -> Long): Long {
+        val db = database ?: return save()
+        val caller = currentCoroutineContext()
+        caller.ensureActive()
+        // Check for cancellation before the write and at the commit boundary.
+        // After that boundary, let Room return the committed ID so the caller can acknowledge the save.
+        return withContext(NonCancellable) {
+            db.withTransaction {
+                caller.ensureActive()
+                val insertedId = save()
+                caller.ensureActive()
+                insertedId
+            }
+        }
     }
 
     private suspend fun titleChatFromCodexHtml(message: Message): Boolean {
