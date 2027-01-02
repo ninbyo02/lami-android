@@ -1,5 +1,7 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import io.github.ninbyo02.lami.ui.text.markdownQuoteLine
+
 private enum class LocalUnexpectedScript(
     val unicodeScript: Character.UnicodeScript,
 ) {
@@ -156,7 +158,7 @@ private fun proseOutsideClosedMarkdownCode(markdown: String): String {
             }
         }
     }
-    return stripClosedInlineCode(withoutFencedCode)
+    return stripClosedInlineCode(markdownQuoteLine.replace(withoutFencedCode, ""))
 }
 
 private fun parseOpeningFence(line: String): MarkdownFence? {

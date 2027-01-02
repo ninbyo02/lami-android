@@ -1,6 +1,7 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
 import io.github.ninbyo02.lami.npu.Qairt244NpuOutputSanitizer
+import io.github.ninbyo02.lami.ui.text.mapMarkdownProse
 
 internal object LocalInferenceResponseSanitizer {
     private val unexpectedJapaneseInlineScripts = setOf(
@@ -17,10 +18,11 @@ internal object LocalInferenceResponseSanitizer {
             rawOutput = rawOutput,
             prompt = prompt,
         )
-        val withoutInlineScriptContamination = stripUnexpectedJapaneseInlineScripts(
-            value = base.sanitizedOutput,
-            prompt = prompt,
-        )
+        val withoutInlineScriptContamination = if (containsJapanese(prompt) && containsJapanese(base.sanitizedOutput)) {
+            normalizeJapaneseInternalSpaces(mapMarkdownProse(base.sanitizedOutput, ::stripUnexpectedJapaneseInlineScripts))
+        } else {
+            base.sanitizedOutput
+        }
         val sanitizedOutput = stripLeadingRoleDelimiter(withoutInlineScriptContamination)
         return base.copy(
             sanitizedOutput = sanitizedOutput,
@@ -33,13 +35,9 @@ internal object LocalInferenceResponseSanitizer {
         Qairt244NpuOutputSanitizer.normalizeJapaneseInternalSpaces(value)
 
     private fun stripLeadingRoleDelimiter(value: String): String =
-        value.replace(Regex("^\\s*[:：]+\\s*(?=[\\p{L}\\p{N}])"), "")
+        value.replace(Regex("^ {0,3}[:：]+[ \\t]*(?=[\\p{L}\\p{N}])"), "")
 
-    private fun stripUnexpectedJapaneseInlineScripts(
-        value: String,
-        prompt: String,
-    ): String {
-        if (!containsJapanese(prompt) || !containsJapanese(value)) return value
+    private fun stripUnexpectedJapaneseInlineScripts(value: String): String {
         val sanitized = StringBuilder(value.length)
         var index = 0
         while (index < value.length) {
@@ -61,9 +59,7 @@ internal object LocalInferenceResponseSanitizer {
                 sanitized.append(value, runStart, index)
             }
         }
-        return Qairt244NpuOutputSanitizer
-            .normalizeJapaneseInternalSpaces(sanitized.toString())
-            .trim()
+        return sanitized.toString()
     }
 
     private fun containsJapanese(value: String): Boolean {

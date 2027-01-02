@@ -7,6 +7,42 @@ import org.junit.Test
 
 class NpuKotlinConversationQualityPolicyTest {
     @Test
+    fun `verified NPU response reaches the display with markdown and literals intact`() {
+        val prompt = "コードを示して"
+        val response = """
+            > `引用文`
+
+            ```python
+            print("User: \n 日 本한국어 <end_of_turn>")
+            ```
+        """.trimIndent()
+        val result = NpuStandardRouteS1Mapper.map(
+            NpuStandardRouteS1RawResult(
+                status = NpuStandardRouteS1Contract.STATUS_SUCCESS,
+                reason = NpuStandardRouteS1Contract.REASON_SUCCESS,
+                success = true,
+                rawOutput = "$prompt\n$response\n<end_of_turn>",
+                sanitizedOutput = "$prompt\n$response\n<end_of_turn>",
+                qualityClassification = NpuStandardRouteS1Contract.QUALITY_NATURAL_JAPANESE,
+                runDecodeReached = true,
+                npuBackendEvidence = NpuStandardRouteS1Contract.NPU_BACKEND_EVIDENCE,
+                inputPrompt = prompt,
+            ),
+        ).copy(
+            promptTemplateOwner = LocalConversationPolicy.PROMPT_TEMPLATE_OWNER,
+            promptTemplateEvaluator = LocalConversationPolicy.PROMPT_TEMPLATE_EVALUATOR,
+            conversationApiUsed = true,
+            appTemplateUsed = false,
+            templateOwnershipUnified = true,
+        )
+
+        val decision = LocalInferenceOutputPolicy.evaluateNpu(prompt, result, localStopRequested = false)
+
+        assertEquals(LocalInferenceOutputDisposition.ACCEPT, decision.disposition)
+        assertEquals(response, decision.acceptedText)
+    }
+
+    @Test
     fun `Conversation API permits polite introductions and business replies`() {
         for (prompt in listOf("私は佐藤です", "取引先への挨拶を書いてください")) {
             val response = "佐藤さん、よろしくお願いいたします。"
