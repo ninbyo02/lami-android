@@ -130,6 +130,30 @@ class ServerProfilesTest {
     }
 
     @Test
+    fun ollamaDiscoversModelsThroughTagsUnderBasePath() {
+        val tagsResponse = JSONObject(
+            """
+            {
+                "models": [
+                    {"name": "qwen3:4b", "model": "qwen3:4b", "size": 2500000000},
+                    {"name": "gemma3:4b", "model": "gemma3:4b", "size": 3300000000}
+                ]
+            }
+            """.trimIndent()
+        )
+        LocalStreamingChatServer(management = { line, _, _ ->
+            if (line.startsWith("GET /proxy/ollama/api/tags ")) {
+                200 to tagsResponse
+            } else {
+                404 to JSONObject()
+            }
+        }).use { server ->
+            val models = fetchAvailableModelsFromServer("${server.url}/proxy/ollama/", RemoteProvider.OLLAMA)
+            assertEquals(listOf("qwen3:4b", "gemma3:4b"), models.map { it.name })
+        }
+    }
+
+    @Test
     fun termuxGatewayDiscoversModelsThroughOllamaTags() {
         LocalStreamingChatServer(management = { line, _, _ ->
             if (line.startsWith("GET /api/tags ")) {

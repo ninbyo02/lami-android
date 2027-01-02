@@ -5,7 +5,6 @@ import retrofit2.http.Body
 import retrofit2.http.Headers
 import retrofit2.http.POST
 import retrofit2.Call
-import retrofit2.http.GET
 import retrofit2.http.Streaming
 import okhttp3.ResponseBody
 
@@ -46,7 +45,4 @@ interface OllamaApiService {
     @Headers("Content-Type: application/json")
     @POST("api/chat")
     fun generateTextStream(@Body request: OllamaRequest): Call<ResponseBody>
-
-    @GET("/api/tags") // Adjust the path as needed
-    fun getModels(): Call<List<String>> // Returns a list of strings
 }
