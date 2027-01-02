@@ -1,6 +1,8 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
 import io.github.ninbyo02.lami.BuildConfig
+import io.github.ninbyo02.lami.local.QnnDelegateCloseStatus
+import io.github.ninbyo02.lami.local.QnnDelegateCreationPath
 import io.github.ninbyo02.lami.ui.model.ContextWindowFetchState
 import io.github.ninbyo02.lami.ui.model.InferenceStats
 import io.github.ninbyo02.lami.ui.screens.settings.InferenceStatsDisplayMode
@@ -1956,6 +1958,28 @@ class InferenceStatsSheetContentTest {
         val devSection = sections.first { it.title == "DEV診断" }
         assertTrue(devSection.items.none { it.label == "PreferredBackend requires engine recreate" })
         assertTrue(devSection.items.none { it.label == "PreferredBackend recreate reason" })
+    }
+
+    @Test
+    fun `QNN probe shows the HTP request, constructor, creation and close separately`() {
+        val probe = preferredBackendProbeSnapshot().copy(
+            qnnDelegateProbeClassFound = true,
+            qnnDelegateProbeCreated = true,
+            qnnDelegateProbeHtpBackendRequested = false,
+            qnnDelegateProbeCreationPath = QnnDelegateCreationPath.NO_ARG,
+            qnnDelegateProbeCloseStatus = QnnDelegateCloseStatus.UNSUPPORTED,
+        )
+        val sections = buildInferenceDetailSections(
+            stats = InferenceStats(),
+            displayMode = InferenceStatsDisplayMode.DEVELOPER,
+            acceleratorProbeSnapshot = probe,
+        )
+
+        val rows = sections.single { it.title == "DEV診断: QNN Probe" }.items.associate { it.label to it.value }
+        assertEquals("not requested", rows["HTP request"])
+        assertEquals("no arguments", rows["QNN constructor"])
+        assertEquals("created", rows["QNN delegate"])
+        assertEquals("unsupported", rows["QNN delegate close"])
     }
 
     private fun preferredBackendProbeSnapshot(): AcceleratorProbeSnapshot =

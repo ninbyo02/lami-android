@@ -3,9 +3,25 @@ package io.github.ninbyo02.lami.local
 import android.content.Context
 import android.os.Build
 import android.util.Log
+import java.lang.reflect.Constructor
 import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Modifier
 import java.util.Locale
 
+enum class QnnDelegateCreationPath {
+    NOT_ATTEMPTED,
+    OPTIONS,
+    NO_ARG,
+}
+
+enum class QnnDelegateCloseStatus {
+    NOT_ATTEMPTED,
+    UNSUPPORTED,
+    SUCCEEDED,
+    FAILED,
+}
+
+/** [htpBackendRequested] records passing HTP options to the constructor. */
 data class QnnDelegateProbeResult(
     val isSm8750Likely: Boolean,
     val socHints: List<String>,
@@ -14,12 +30,16 @@ data class QnnDelegateProbeResult(
     val htpBackendRequested: Boolean,
     val nativeLibraryDirConfigured: Boolean,
     val errorClass: String?,
+    val creationPath: QnnDelegateCreationPath = QnnDelegateCreationPath.NOT_ATTEMPTED,
+    val closeStatus: QnnDelegateCloseStatus = QnnDelegateCloseStatus.NOT_ATTEMPTED,
 ) {
     internal fun logLines(): List<String> = listOf(
         "QNN probe: socHints=${socHints.joinToString(";").take(360)}",
         "QNN probe: classFound=$qnnClassFound",
         "QNN probe: delegateCreated=$qnnDelegateCreated",
         "QNN probe: htpBackendRequested=$htpBackendRequested",
+        "QNN probe: creationPath=$creationPath",
+        "QNN probe: closeStatus=$closeStatus",
         "QNN probe: nativeLibraryDirConfigured=$nativeLibraryDirConfigured",
         "QNN probe: error=${errorClass ?: "none"}",
     )
@@ -145,36 +165,39 @@ object QnnDelegateProbe {
         socHints: List<String>,
         isSm8750Likely: Boolean,
     ): QnnDelegateProbeResult {
-        var htpBackendRequested = false
-        return runCatching {
+        var creationPath = QnnDelegateCreationPath.NOT_ATTEMPTED
+        val creation = runCatching {
             val optionsClass = findOptionsClass(delegateClass)
                 ?: throw ClassNotFoundException("${delegateClass.name}.Options")
             val options = newInstance(optionsClass)
-            htpBackendRequested = configureHtpBackend(options)
+            configureHtpBackend(options)
             configureSkelLibraryDir(options, nativeLibraryDir)
-            val delegate = createDelegate(delegateClass, options)
-            closeDelegate(delegate)
-            QnnDelegateProbeResult(
-                isSm8750Likely = isSm8750Likely,
-                socHints = socHints,
-                qnnClassFound = true,
-                qnnDelegateCreated = true,
-                htpBackendRequested = htpBackendRequested,
-                nativeLibraryDirConfigured = !nativeLibraryDir.isNullOrBlank(),
-                errorClass = null,
-            )
-        }.getOrElse { throwable ->
-            val root = rootCause(throwable)
-            QnnDelegateProbeResult(
-                isSm8750Likely = isSm8750Likely,
-                socHints = socHints,
-                qnnClassFound = true,
-                qnnDelegateCreated = false,
-                htpBackendRequested = htpBackendRequested,
-                nativeLibraryDirConfigured = !nativeLibraryDir.isNullOrBlank(),
-                errorClass = root.javaClass.simpleName,
-            )
+            val constructor = findDelegateConstructor(delegateClass, optionsClass)
+            constructor.isAccessible = true
+            if (constructor.parameterTypes.isEmpty()) {
+                creationPath = QnnDelegateCreationPath.NO_ARG
+                constructor.newInstance()
+            } else {
+                creationPath = QnnDelegateCreationPath.OPTIONS
+                constructor.newInstance(options)
+            }
         }
+        val close = creation.mapCatching(::closeDelegate)
+        return QnnDelegateProbeResult(
+            isSm8750Likely = isSm8750Likely,
+            socHints = socHints,
+            qnnClassFound = true,
+            qnnDelegateCreated = creation.isSuccess,
+            htpBackendRequested = creationPath == QnnDelegateCreationPath.OPTIONS,
+            nativeLibraryDirConfigured = !nativeLibraryDir.isNullOrBlank(),
+            errorClass = close.exceptionOrNull()?.let { rootCause(it).javaClass.simpleName },
+            creationPath = creationPath,
+            closeStatus = if (creation.isSuccess) {
+                close.getOrDefault(QnnDelegateCloseStatus.FAILED)
+            } else {
+                QnnDelegateCloseStatus.NOT_ATTEMPTED
+            },
+        )
     }
 
     private fun findOptionsClass(delegateClass: Class<*>): Class<*>? {
@@ -192,7 +215,7 @@ object QnnDelegateProbe {
         return constructor.newInstance()
     }
 
-    private fun configureHtpBackend(options: Any): Boolean {
+    private fun configureHtpBackend(options: Any) {
         val optionsClass = options.javaClass
         val methods = (optionsClass.methods.asList() + optionsClass.declaredMethods.asList())
             .filter { method ->
@@ -207,7 +230,7 @@ object QnnDelegateProbe {
                 ?: return@forEach
             method.isAccessible = true
             method.invoke(options, argument)
-            return true
+            return
         }
         throw NoSuchMethodException("No HTP backend setter found on ${optionsClass.name}")
     }
@@ -278,37 +301,28 @@ object QnnDelegateProbe {
         }
     }
 
-    private fun createDelegate(delegateClass: Class<*>, options: Any): Any {
-        val optionsClass = options.javaClass
-        val optionsConstructor = (delegateClass.declaredConstructors.asList() + delegateClass.constructors.asList())
-            .firstOrNull { constructor ->
-                constructor.parameterTypes.size == 1 &&
-                    constructor.parameterTypes.first().isAssignableFrom(optionsClass)
-            }
-        if (optionsConstructor != null) {
-            optionsConstructor.isAccessible = true
-            return optionsConstructor.newInstance(options)
+    private fun findDelegateConstructor(delegateClass: Class<*>, optionsClass: Class<*>): Constructor<*> {
+        val constructors = delegateClass.declaredConstructors
+        return constructors.firstOrNull { constructor ->
+            constructor.parameterTypes.singleOrNull()?.isAssignableFrom(optionsClass) == true
         }
-
-        val noArgConstructor = (delegateClass.declaredConstructors.asList() + delegateClass.constructors.asList())
-            .firstOrNull { it.parameterTypes.isEmpty() }
+            ?: constructors.firstOrNull { it.parameterTypes.isEmpty() }
             ?: throw NoSuchMethodException("${delegateClass.name}(Options)")
-        noArgConstructor.isAccessible = true
-        return noArgConstructor.newInstance()
     }
 
-    private fun closeDelegate(delegate: Any) {
-        when (delegate) {
-            is AutoCloseable -> delegate.close()
-            else -> {
-                val closeMethod = (delegate.javaClass.methods.asList() + delegate.javaClass.declaredMethods.asList())
-                    .firstOrNull { it.name == "close" && it.parameterTypes.isEmpty() }
-                closeMethod?.let {
-                    it.isAccessible = true
-                    it.invoke(delegate)
+    private fun closeDelegate(delegate: Any): QnnDelegateCloseStatus {
+        if (delegate is AutoCloseable) {
+            delegate.close()
+        } else {
+            val closeMethod = (delegate.javaClass.methods.asList() + delegate.javaClass.declaredMethods.asList())
+                .firstOrNull {
+                    it.name == "close" && it.parameterTypes.isEmpty() && !Modifier.isStatic(it.modifiers)
                 }
-            }
+                ?: return QnnDelegateCloseStatus.UNSUPPORTED
+            closeMethod.isAccessible = true
+            closeMethod.invoke(delegate)
         }
+        return QnnDelegateCloseStatus.SUCCEEDED
     }
 
     private fun findFirstClass(loadClass: (String) -> Class<*>): ClassProbeResult {
