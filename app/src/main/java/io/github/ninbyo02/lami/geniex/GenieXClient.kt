@@ -433,7 +433,10 @@ internal class GenieXClient(private val context: Context) {
             }
         }
         onRequestSubmitted?.invoke(requestId)
-        val bound = context.bindService(Intent(context, GenieXService::class.java), connection, Context.BIND_AUTO_CREATE)
+        // Active inference needs the same process importance as its foreground caller.
+        val bound = context.bindService(
+            Intent(context, GenieXService::class.java), connection, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT,
+        )
         if (!bound) {
             close(IOException("GenieX のサービスを起動できませんでした"))
         }

@@ -65,11 +65,12 @@ def main() -> None:
         llama = source / "third-party" / "llama.cpp"
         unpack_source(GENIEX, args.source_cache, source)
         unpack_source(LLAMA_CPP, args.source_cache, llama)
+        # Keep the SDK's Android CPU load mode so packed weights don't sit
+        # alongside a second resident copy in the original file mapping.
         for path, name in (
             (source, "01-mmproj-gpu-initialization-fallback.patch"),
             (llama, "02-mmproj-opencl-scheduler.patch"),
             (llama, "03-mmproj-position-embeddings-host.patch"),
-            (source, "04-android-file-backed-weights.patch"),
         ):
             subprocess.run(["git", "apply", str(PATCH_DIR / name)], cwd=path, check=True)
 
