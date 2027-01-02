@@ -325,8 +325,13 @@ internal class TaskRepository(
         }
         val steps = dao.steps(task.id)
         val result = steps.mapNotNull { it.outputText }.joinToString("\n\n")
-        val id = if (steps.singleOrNull()?.descriptor?.capabilityId == TaskCapability.CALENDAR_WEEK.id) {
-            ChatRepository(database).insertAssistantMessageAndAutoTitleAndReturnId(calendarTaskResultMessage(chatId, result, now))
+        // Any result containing local calendar data must stay out of model history,
+        // even when the calendar is only one step of a compound read-only task.
+        val id = if (steps.any { it.descriptor.capabilityId == TaskCapability.CALENDAR_WEEK.id }) {
+            val local = calendarTaskResultMessage(chatId, result, now)
+            ChatRepository(database).insertAssistantMessageAndAutoTitleAndReturnId(
+                if (steps.size == 1) local else local.copy(message = "Googleカレンダーの予定と端末内の推論状態を確認しました。"),
+            )
         } else database.messageDao().insertMessageAndReturnId(Message(
             chatId = chatId, message = "${task.title}：${steps.size} 手順が完了しました。\n\n$result",
             isSendbyMe = false, localSourceSummary = "lami_task_result_v1:${task.id}",

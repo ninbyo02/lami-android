@@ -1,6 +1,8 @@
 package io.github.ninbyo02.lami.task
 
 import io.github.ninbyo02.lami.skills.calendar.CalendarQuery
+import io.github.ninbyo02.lami.laya.LayaIntentResolver
+import io.github.ninbyo02.lami.laya.LayaReadIntent
 import java.util.Collections
 
 internal enum class TaskCapability(
@@ -82,7 +84,20 @@ internal class TaskPlan(
         require(title.isNotBlank() && title.length <= 100)
         require(this.steps.size in 1..3)
         require(if (calendarRequest == null) TaskCapability.CALENDAR_WEEK !in this.steps
-            else this.steps == listOf(TaskCapability.CALENDAR_WEEK) && calendarRequest.prompt.length in 1..12_000)
+            else this.steps in listOf(
+                listOf(TaskCapability.CALENDAR_WEEK),
+                listOf(TaskCapability.CALENDAR_WEEK, TaskCapability.RUNTIME_STATUS),
+                listOf(TaskCapability.RUNTIME_STATUS, TaskCapability.CALENDAR_WEEK),
+            ) && calendarRequest.prompt.length in 1..12_000)
+        if (calendarRequest != null && this.steps.size == 2) {
+            val order = LayaIntentResolver.compoundReadOrder(calendarRequest.prompt)
+            require(order?.map {
+                when (it) {
+                    LayaReadIntent.CALENDAR_WEEK -> TaskCapability.CALENDAR_WEEK
+                    LayaReadIntent.RUNTIME_STATUS -> TaskCapability.RUNTIME_STATUS
+                }
+            } == this.steps)
+        }
     }
 
     fun descriptors(policy: TaskPolicy) = steps.map { it.descriptor(policy, calendarRequest?.query) }

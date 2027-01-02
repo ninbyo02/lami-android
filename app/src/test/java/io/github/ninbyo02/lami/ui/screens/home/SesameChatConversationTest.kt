@@ -103,6 +103,30 @@ class SesameChatConversationTest {
         assertEquals(SesameChatRequest.OPEN, fixture.handler.active?.entry?.request)
     }
 
+    @Test fun absentRegistrationCannotHandOffAWriteAndNewRegistrationDoesNotInheritIt() = runTest {
+        val fixture = Fixture(this, sessionId = null)
+        fixture.registered = null
+        fixture.handler.readRegistration()
+        assertTrue(fixture.handler.submit(SesameChatInput(7, null, "unregistered", "セサミを解錠して")))
+        assertNull(fixture.handler.active)
+        fixture.registered = SesameRegistration("セサミ", "test-device", "revision", true)
+        fixture.handler.readRegistration()
+        assertNull(fixture.handler.active)
+        assertEquals(listOf(7), fixture.savedChats)
+    }
+
+    @Test fun anotherDeviceTurnDisarmsAnEarlierKeyClarification() = runTest {
+        val fixture = Fixture(this, sessionId = null)
+        fixture.registered = SesameRegistration("玄関", "test-device", "revision", true)
+        fixture.handler.readRegistration()
+        assertTrue(fixture.handler.submit(SesameChatInput(7, null, "key-desire", "玄関の鍵を開けたい")))
+        assertTrue(fixture.handler.clarificationPending)
+        fixture.handler.cancelClarificationForOtherDevice()
+        assertFalse(fixture.handler.clarificationPending)
+        assertFalse(fixture.handler.acceptsText("はい"))
+        assertNull(fixture.handler.active)
+    }
+
     private class Fixture(scope: CoroutineScope, private val sessionId: Long?) {
         private val owner = object : LifecycleOwner {
             override val lifecycle = LifecycleRegistry.createUnsafe(this)
@@ -115,6 +139,7 @@ class SesameChatConversationTest {
         var failHistory = false
         var discarded = 0
         val historyFailures = mutableListOf<String>()
+        var registered: SesameRegistration? = SesameRegistration("セサミ", "test-device", "revision", canOperate = true)
         val handler = SesameChatConversation(
             context = RuntimeEnvironment.getApplication(),
             scope = scope,
@@ -131,6 +156,7 @@ class SesameChatConversationTest {
             beforeRequest = {},
             voiceSpeaking = { false },
             saveFailure = { historyFailures += it },
+            loadRegistration = { registered },
         ).apply { updateOwner(7, sessionId, "model") }
 
         val confirmed = SesameOperationResult(
@@ -144,7 +170,8 @@ class SesameChatConversationTest {
             safeMessage = "",
         )
 
-        fun start(): SesameChatDialogRequest {
+        suspend fun start(): SesameChatDialogRequest {
+            handler.readRegistration()
             assertTrue(handler.submit(SesameChatInput(
                 chatId = 7,
                 sessionId = sessionId,

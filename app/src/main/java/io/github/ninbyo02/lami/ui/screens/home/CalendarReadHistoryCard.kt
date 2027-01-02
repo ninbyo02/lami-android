@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import io.github.ninbyo02.lami.db.entity.CALENDAR_HISTORY_SOURCE_PREFIX
 import io.github.ninbyo02.lami.db.entity.Message
 import io.github.ninbyo02.lami.db.entity.isCalendarReadHistory
+import io.github.ninbyo02.lami.db.entity.isIntentMemoryReviewHistory
 import io.github.ninbyo02.lami.skills.calendar.CalendarAgenda
 import java.time.Instant
 import java.time.ZoneId
@@ -37,7 +38,7 @@ private val clockTime = DateTimeFormatter.ofPattern("HH:mm", Locale.JAPAN)
 private val queryTime = DateTimeFormatter.ofPattern("M月d日 HH:mm", Locale.JAPAN)
 
 internal fun List<Message>?.modelChatHistory(): List<Message> =
-    orEmpty().filterNot(Message::isCalendarReadHistory).map { message ->
+    orEmpty().filterNot { it.isCalendarReadHistory() || it.isIntentMemoryReviewHistory() }.map { message ->
         // Calendar details use the calendar speech permission even in later turns.
         // A model-generated reply using the full history could otherwise repeat them through ordinary TTS.
         message.calendarSpeechContent()?.let { speech ->

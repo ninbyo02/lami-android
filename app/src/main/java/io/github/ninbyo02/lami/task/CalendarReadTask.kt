@@ -2,6 +2,8 @@ package io.github.ninbyo02.lami.task
 
 import io.github.ninbyo02.lami.db.entity.CALENDAR_HISTORY_SOURCE_PREFIX
 import io.github.ninbyo02.lami.db.entity.Message
+import io.github.ninbyo02.lami.laya.LayaIntentResolver
+import io.github.ninbyo02.lami.laya.LayaReadIntent
 import io.github.ninbyo02.lami.skills.calendar.CalendarQuery
 import io.github.ninbyo02.lami.skills.calendar.CalendarReadIntent
 import io.github.ninbyo02.lami.skills.calendar.GoogleCalendarReader
@@ -17,7 +19,15 @@ internal data class CalendarTaskRequest(val prompt: String, val query: CalendarQ
 internal fun currentWeekCalendarTask(prompt: String, intent: CalendarReadIntent): TaskPlan? {
     val query = (intent as? CalendarReadIntent.Query)?.request ?: return null
     if ("今週" !in prompt || "読み上げ" in prompt || "読んで" in prompt || !query.isTaskWeek()) return null
-    return TaskPlan("今週の予定を確認", listOf(TaskCapability.CALENDAR_WEEK), CalendarTaskRequest(prompt, query))
+    val order = LayaIntentResolver.compoundReadOrder(prompt)
+    val capabilities = order?.map {
+        when (it) {
+            LayaReadIntent.CALENDAR_WEEK -> TaskCapability.CALENDAR_WEEK
+            LayaReadIntent.RUNTIME_STATUS -> TaskCapability.RUNTIME_STATUS
+        }
+    } ?: listOf(TaskCapability.CALENDAR_WEEK)
+    return TaskPlan(if (order == null) "今週の予定を確認" else "予定と端末内の推論状態を確認",
+        capabilities, CalendarTaskRequest(prompt, query))
 }
 
 private fun CalendarQuery.isTaskWeek() =

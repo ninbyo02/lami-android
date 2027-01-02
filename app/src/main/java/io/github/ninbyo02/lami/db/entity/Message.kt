@@ -58,3 +58,6 @@ internal const val CALENDAR_HISTORY_SOURCE_PREFIX = "lami_calendar_history_v1:"
 
 internal fun Message.isCalendarReadHistory(): Boolean =
     !isSendbyMe && localSourceSummary?.startsWith(CALENDAR_HISTORY_SOURCE_PREFIX) == true
+
+internal const val INTENT_MEMORY_HISTORY_SOURCE = "lami_intent_memory_review_v1"
+internal fun Message.isIntentMemoryReviewHistory(): Boolean = localSourceSummary == INTENT_MEMORY_HISTORY_SOURCE

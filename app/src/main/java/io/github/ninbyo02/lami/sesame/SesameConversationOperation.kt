@@ -47,6 +47,7 @@ internal fun SesameConversationOperation(
     forceConfirmation: Boolean,
     confirmedInConversation: Boolean,
     expectedRegistration: SesameRegistration?,
+    expectedDeviceProposal: io.github.ninbyo02.lami.laya.LayaDeviceProposal?,
     authenticateUnlock: suspend (SesamePendingAction) -> Boolean,
     onPendingPrepared: (SesamePendingAction) -> Unit,
     onFinished: (SesameOperationResult) -> Unit,
@@ -102,7 +103,18 @@ internal fun SesameConversationOperation(
         finish(localResult(SesameOperationOutcome.CANCELLED, message, pending))
     }
 
+    fun matchesDevice(registration: SesameRegistration): Boolean {
+        val expected = expectedDeviceProposal ?: return false
+        return io.github.ninbyo02.lami.laya.LayaDeviceGate.matches(expected,
+            sesameDeviceProposal(expected.raw, request, requestedTargetName, registration)) { !delivered.get() }
+    }
+
     suspend fun execute(pending: SesamePendingAction) {
+        if (!matchesDevice(pending.registration) || pending.action != action) {
+            controller.cancelPending(pending.id)
+            finish(localResult(SesameOperationOutcome.CANCELLED, "鍵の対象または操作が変わりました。送信していません。", pending))
+            return
+        }
         running = true
         waitingForConfirmation = false
         val result = controller.confirm(pending.id, authenticateUnlock)
@@ -125,7 +137,7 @@ internal fun SesameConversationOperation(
         }
     }
 
-    LaunchedEffect(controller, request, requestedTargetName, forceConfirmation, confirmedInConversation, expectedRegistration) {
+    LaunchedEffect(controller, request, requestedTargetName, forceConfirmation, confirmedInConversation, expectedRegistration, expectedDeviceProposal) {
         val existing = controller.state.value
         if (existing.busy || existing.pending != null) {
             running = false
@@ -166,6 +178,10 @@ internal fun SesameConversationOperation(
             ))
             return@LaunchedEffect
         }
+        if (!matchesDevice(registration)) {
+            finish(localResult(SesameOperationOutcome.CANCELLED, "鍵の対象または操作を照合できません。送信していません。"))
+            return@LaunchedEffect
+        }
         val afterLookup = controller.state.value
         if (afterLookup.busy || afterLookup.pending != null) {
             running = false
@@ -176,7 +192,7 @@ internal fun SesameConversationOperation(
             return@LaunchedEffect
         }
         if (request == SesameChatRequest.STATUS) {
-            val result = controller.refresh()
+            val result = controller.refresh(expectedRegistration = registration)
             running = false
             if (result != null) finish(result)
             else finish(localResult(
@@ -190,7 +206,7 @@ internal fun SesameConversationOperation(
             finish(localResult(SesameOperationOutcome.CANCELLED, "鍵の操作は指定されていません。"))
             return@LaunchedEffect
         }
-        val pending = controller.prepare(action)
+        val pending = controller.prepare(action, expectedRegistration = registration)
         if (pending == null) {
             running = false
             finish(localResult(

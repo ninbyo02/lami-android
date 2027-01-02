@@ -7,6 +7,7 @@ import io.github.ninbyo02.lami.infrared.RemoteControlDeviceInfo
 import io.github.ninbyo02.lami.infrared.correctLightingCommandHomophones
 import io.github.ninbyo02.lami.infrared.correctAcFanCommandHomophones
 import io.github.ninbyo02.lami.infrared.infraredTransmitSnapshot
+import io.github.ninbyo02.lami.laya.LayaApplianceIntent
 import io.github.ninbyo02.lami.laya.LayaChatTrial
 import io.github.ninbyo02.lami.laya.LayaDecision
 import io.github.ninbyo02.lami.laya.LayaTrialMode
@@ -42,6 +43,8 @@ internal class LayaHomeTrial(
         devices: List<RemoteControlDeviceInfo>,
     ): String? {
         if (route !is RemoteControlConversationRoute.Operation) return null
+        if (layaRecoveredRouteMatches(route, devices, System.currentTimeMillis()) == false)
+            return "補正した意図の対象・操作を確認できません。機器名と操作をもう一度指定してください。"
         val mode = mode()
         if (mode == LayaTrialMode.OFF) return null
         val text = layaApplianceClassifierText(route.userIntent ?: route.command, devices)
@@ -66,10 +69,12 @@ internal class LayaHomeTrial(
             existingRoute is RemoteControlConversationRoute.CurrentLocation || existingRoute is RemoteControlConversationRoute.GpsLocation) return false
         if (existingRoute is RemoteControlConversationRoute.ScheduleLightingOff) return false
         if (existingRoute is RemoteControlConversationRoute.Timer) return false
+        // A candidate review must remain a no-send inline reply, not a Spark confirmation.
+        if (existingRoute is RemoteControlConversationRoute.Reply && existingRoute.intentReview != null) return false
         val mode = mode()
         if (mode == LayaTrialMode.OFF) return false
         val classifierText = layaApplianceClassifierText(text, devices)
-        val command = lightingCommand(text, devices)
+        val command = if (layaApplianceIntent(text, devices) != null) null else lightingCommand(text, devices)
         if (mode == LayaTrialMode.LIGHTING && existingRoute is RemoteControlConversationRoute.Operation &&
             (command == null || existingRoute.directAcMode != null || existingRoute.directTvButton != null ||
                 existingRoute.directLightingBrightness != null || existingRoute.directLightingPercent != null)
@@ -104,6 +109,13 @@ internal class LayaHomeTrial(
             )
         ) onAccepted()
         return true
+    }
+
+    /** Android-device requests use the general router, not the household appliance prefix. */
+    suspend fun classifyDeviceFlashlight(text: String): LayaDecision? {
+        if (mode() != LayaTrialMode.LIGHTING) return null
+        return if (testBinding != null) testBinding.classify(text)
+        else LayaChatTrial.classify(context, text)
     }
 
     private fun mode(): LayaTrialMode = testBinding?.mode ?: LayaChatTrial.mode(context)
@@ -180,7 +192,10 @@ internal class LayaHomeTrial(
 /** Apply the same complete-command speech corrections used by the typed router, retaining the user's intent. */
 internal fun layaApplianceClassifierText(text: String, devices: List<RemoteControlDeviceInfo>): String =
     correctAcFanCommandHomophones(
-        correctLightingCommandHomophones(text, devices.filter { it.category == "照明" }.map { it.name }),
+        correctLightingCommandHomophones(
+            (layaApplianceIntent(text, devices) as? LayaApplianceIntent.Proposed)?.canonical ?: text,
+            devices.filter { it.category == "照明" }.map { it.name },
+        ),
         devices.filter { it.category == "エアコン" }.map { it.name },
     )
 
