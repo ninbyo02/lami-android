@@ -148,9 +148,9 @@ class JabraUsbSetupActivity : Activity() {
             else "\n中央ボタン：LAMI起動"
         } else ""
         status.text = "$usbStatus\n$buttonStatus$centerStatus"
-        val waiting = value.startsWith("Connected") || value == "Connecting" || value == "Stopping"
+        val waiting = value.startsWith("Connected") || value == "Connecting"
         connectButton.isEnabled = target != null && !waiting && !permissionPending
-        disconnectButton.isEnabled = waiting
+        disconnectButton.isEnabled = waiting || value == "Stopping"
     }
 
     override fun onResume() {
