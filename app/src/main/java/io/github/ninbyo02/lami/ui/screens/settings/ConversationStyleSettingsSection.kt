@@ -86,6 +86,11 @@ internal fun ConversationStyleSettingsSection(preferences: SettingsPreferences, 
                 enabled = config.presets.size < 12,
                 modifier = Modifier.testTag("conversation-style-custom-add"),
             ) { Text("カスタムプリセットを追加") }
+            OutlinedButton(
+                onClick = { editor = ConversationManager.friendlyDraft() },
+                enabled = config.presets.size < 12,
+                modifier = Modifier.testTag("conversation-style-friendly-add"),
+            ) { Text("親しみやすい会話の試験案を追加") }
             config.presets.forEach { preset ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(preset.name, Modifier.weight(1f))
@@ -205,20 +210,40 @@ private fun PresetEditor(initial: ConversationStylePreset, onDismiss: () -> Unit
     var name by remember(initial.id) { mutableStateOf(initial.name) }
     var prompt by remember(initial.id) { mutableStateOf(initial.prompt) }
     var localPrompt by remember(initial.id) { mutableStateOf(initial.localPrompt) }
+    var personaPrompt by remember(initial.id) { mutableStateOf(initial.persona.prompt) }
+    var localPersonaPrompt by remember(initial.id) { mutableStateOf(initial.persona.localPrompt) }
+    var showPersona by remember(initial.id) {
+        mutableStateOf(initial.persona != PersonaProfile())
+    }
     var error by remember { mutableStateOf<String?>(null) }
     AlertDialog(onDismissRequest = onDismiss, title = { Text("カスタムプロンプト") },
         text = { Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(name, { name = it }, modifier = Modifier.testTag("conversation-style-editor-name"), label = { Text("プリセット名") }, singleLine = true)
-            OutlinedTextField(prompt, { prompt = it }, modifier = Modifier.testTag("conversation-style-editor-prompt"), label = { Text("プロンプト（サーバー・共通）") }, minLines = 3, maxLines = 8)
-            Text("${prompt.length}/4000文字", style = MaterialTheme.typography.bodySmall)
-            OutlinedTextField(localPrompt, { localPrompt = it }, modifier = Modifier.testTag("conversation-style-editor-local"), label = { Text("ローカル短縮版（任意）") }, minLines = 2, maxLines = 6)
-            val effective = localPrompt.ifBlank { prompt }
-            Text("${effective.length}/480文字・概算 ${NpuConversationBudgetPolicy.estimate(effective)} トークン", style = MaterialTheme.typography.bodySmall)
-            Text("共通プロンプトが480文字を超える場合は短縮版が必要です。操作権限や記憶設定は変更できません。", style = MaterialTheme.typography.bodySmall)
+            OutlinedTextField(prompt, { prompt = it }, modifier = Modifier.testTag("conversation-style-editor-prompt"), label = { Text("会話スタイル・口調（サーバー・共通）") }, minLines = 3, maxLines = 8)
+            OutlinedTextField(localPrompt, { localPrompt = it }, modifier = Modifier.testTag("conversation-style-editor-local"), label = { Text("会話スタイルのローカル短縮版（任意）") }, minLines = 2, maxLines = 6)
+            TextButton(
+                onClick = { showPersona = !showPersona },
+                modifier = Modifier.testTag("conversation-style-editor-persona-toggle"),
+            ) { Text(if (showPersona) "人格の詳細設定を閉じる" else "人格を別に設定（任意）") }
+            if (showPersona) {
+                Text("人格は性格・価値観、会話スタイルは口調や長さです。入力した人格は同じプリセットの通常会話に適用します。")
+                OutlinedTextField(personaPrompt, { personaPrompt = it },
+                    modifier = Modifier.testTag("conversation-style-editor-persona"),
+                    label = { Text("人格・性格（サーバー・共通）") }, minLines = 3, maxLines = 8)
+                OutlinedTextField(localPersonaPrompt, { localPersonaPrompt = it },
+                    modifier = Modifier.testTag("conversation-style-editor-local-persona"),
+                    label = { Text("人格のローカル短縮版（任意）") }, minLines = 2, maxLines = 6)
+            }
+            val preview = initial.copy(prompt = prompt, localPrompt = localPrompt,
+                persona = PersonaProfile(personaPrompt, localPersonaPrompt))
+            val effective = preview.instruction(true)
+            Text("合計：共通 ${preview.instruction(false).length}/4000文字 / ローカル ${effective.length}/480文字・概算 ${NpuConversationBudgetPolicy.estimate(effective)} トークン（共通ガードを除く）", style = MaterialTheme.typography.bodySmall)
+            Text("未入力の短縮版は共通版を使います。詳細設定を閉じても入力済み人格は有効です。解除したい場合は人格の両欄を空にしてください。操作権限、記憶設定は変更できません。", style = MaterialTheme.typography.bodySmall)
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         } },
         confirmButton = { TextButton(modifier = Modifier.testTag("conversation-style-editor-save"), onClick = {
-            val preset = initial.copy(name = name.trim(), prompt = prompt.trim(), localPrompt = localPrompt.trim())
+            val preset = initial.copy(name = name.trim(), prompt = prompt.trim(), localPrompt = localPrompt.trim(),
+                persona = PersonaProfile(personaPrompt.trim(), localPersonaPrompt.trim()))
             val result = runCatching { ConversationStyleSettings(selected = preset.id, presets = listOf(preset)).validate() }
             if (result.isSuccess) onSave(preset) else error = result.exceptionOrNull()?.message ?: "入力を確認してください。"
         }) { Text("保存") } },
