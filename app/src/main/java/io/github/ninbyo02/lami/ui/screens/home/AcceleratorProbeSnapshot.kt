@@ -1,5 +1,8 @@
 package io.github.ninbyo02.lami.ui.screens.home
 
+import io.github.ninbyo02.lami.local.QnnDelegateCloseStatus
+import io.github.ninbyo02.lami.local.QnnDelegateCreationPath
+
 data class AcceleratorProbeSnapshot(
     val deviceManufacturer: String?,
     val deviceModel: String?,
@@ -80,6 +83,8 @@ data class AcceleratorProbeSnapshot(
     val qnnDelegateProbeClassFound: Boolean? = null,
     val qnnDelegateProbeCreated: Boolean? = null,
     val qnnDelegateProbeHtpBackendRequested: Boolean? = null,
+    val qnnDelegateProbeCreationPath: QnnDelegateCreationPath? = null,
+    val qnnDelegateProbeCloseStatus: QnnDelegateCloseStatus? = null,
     val qnnDelegateProbeNativeLibraryDirConfigured: Boolean? = null,
     val qnnDelegateProbeErrorClass: String? = null,
     val npuProbeHint: String? = null,
