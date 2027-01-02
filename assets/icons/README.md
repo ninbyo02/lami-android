@@ -21,3 +21,34 @@ SVG path geometry and adaptive resource contracts are checked by
 `python3 scripts/tests/test_lami_brand_assets.py`. When changing the master,
 render SVG at the exact density sizes (do not scale a previous WebP), encode
 WebP losslessly, and synchronize the vector paths before running the checks.
+
+## LAMI Origin (heritage logo)
+
+The preceding logo is preserved without redrawing as `lami-origin.svg`,
+`lami-origin-monochrome.svg`, and `lami-origin-playstore.png` from commit
+`c3375b40e9eca14d041afc120d4138fc429798aa`. Its original Android foreground,
+legacy rasters, lavender background and themed variant are stored under
+`ic_launcher_origin*`. The API 26 resource omits the API 33 monochrome element.
+The official SVG, Play Store graphic and fixed application identity remain unchanged.
+Settings → 表示設定 → アプリアイコン selects LAMI (default) or LAMI Origin.
+The two stable launcher aliases target the same always-enabled MainActivity.
+Android's API 33+ atomic component update persists the exclusive selection;
+there is no second app preference. Existing home-screen shortcuts may need to
+be re-added after migration or switching, depending on the launcher.
+
+## Notification branding
+
+The currently selected launcher alias also determines all LAMI-authored notification
+small icons, including voice standby, Bluetooth/USB, DSP pairing, timers/reminders,
+screen sharing and HTML execution, and the debug-only diagnostic/benchmark services. Android applies the system tint to the selected
+24dp transparent monochrome vector. The official asset is `ic_notification_lami.xml`;
+Origin reuses the exact archived monochrome paths in `ic_notification_lami_origin.xml`
+without the adaptive inset. The selection does not modify notification action
+symbols, Android system-generated notifications, or the manifest application icon
+that Android may show in app information or other system-owned surfaces.
+
+Already posted LAMI notifications are updated in place (same tag/id, channel,
+content, intents and actions) without replaying an alert or extending the original
+expiry. An actively ringing (FLAG_INSISTENT) timer is deliberately left alone
+until its normal completion; subsequent notifications immediately use the selected
+logo. The app does not start/stop foreground services to refresh their icons.

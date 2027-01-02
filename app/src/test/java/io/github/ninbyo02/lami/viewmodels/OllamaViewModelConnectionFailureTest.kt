@@ -32,6 +32,7 @@ import io.github.ninbyo02.lami.ui.screens.home.sanitizeAssistantTextForTts
 import io.github.ninbyo02.lami.ui.text.MarkdownStreamingMode
 import io.github.ninbyo02.lami.util.AUTHENTICATED_HTTPS_REQUIRED
 import androidx.lifecycle.viewModelScope
+import java.io.BufferedWriter
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -49,6 +50,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertFalse
 import io.github.ninbyo02.lami.db.dao.ChatDao
@@ -496,6 +498,96 @@ class OllamaViewModelConnectionFailureTest {
     }
 
     @Test
+    fun `Ollama rejects an oversized line while the response is still open`() = runTest(dispatcher) {
+        assertOversizedStreamFailure(RemoteProvider.OLLAMA) { output ->
+            // No line separator or EOF follows the oversized line.
+            output.write("あ".repeat((REMOTE_INFERENCE_MAX_LINE_BYTES / 3L + 1L).toInt()))
+        }
+    }
+
+    @Test
+    fun `OpenAI compatible SSE counts many ignored chunks toward the response limit`() = runTest(dispatcher) {
+        assertOversizedStreamFailure(RemoteProvider.OPENAI_COMPATIBLE) { output ->
+            val comment = ": " + "x".repeat(64 * 1024)
+            repeat((REMOTE_INFERENCE_MAX_RESPONSE_BYTES / (comment.length + 1) + 1L).toInt()) {
+                output.appendLine(comment)
+            }
+        }
+    }
+
+    private suspend fun TestScope.assertOversizedStreamFailure(
+        provider: RemoteProvider,
+        writeOversizedStream: (BufferedWriter) -> Unit,
+    ) {
+        val partial = "途中の応答。"
+        val recovered = "次の正常な応答です。"
+        val clientDisconnected = CountDownLatch(1)
+        val sendRemainder = CountDownLatch(1)
+        val chatCount = AtomicInteger()
+        val respond: (JSONObject, BufferedWriter) -> Unit = { _, output ->
+            val firstRequest = chatCount.incrementAndGet() == 1
+            val text = if (firstRequest) partial else recovered
+            if (provider == RemoteProvider.OLLAMA) {
+                output.appendLine(JSONObject().put("response", text).put("done", !firstRequest).toString())
+            } else {
+                val choice = JSONObject().put("delta", JSONObject().put("content", text))
+                if (!firstRequest) choice.put("finish_reason", "stop")
+                output.appendLine("data: " + JSONObject().put("choices", JSONArray().put(choice)))
+            }
+            if (firstRequest) {
+                output.flush()
+                check(sendRemainder.await(15, TimeUnit.SECONDS))
+                writeOversizedStream(output)
+            }
+        }
+        LocalStreamingChatServer(nativeChat = respond, onChatClientDisconnected = clientDisconnected::countDown, chat = respond).use { server ->
+            val database = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), ChatDatabase::class.java)
+                .allowMainThreadQueries().build()
+            try {
+                val repository = ChatRepository(database.messageDao(), database.chatDao())
+                val chatId = repository.newChat(Chat(title = "Response size fixture"))
+                withReplyLoggingModel(server.url, provider, repository) { vm ->
+                    val lifecycle = AssistantMessageLifecycleCoordinator(OllamaViewModelAssistantMessageLifecycleStore(vm))
+                    val chat = async { vm.sendPrompt("question", "fixture-model", chatId = chatId, includeHistory = false) }
+                    try {
+                        val preview = vm.uiState.first { it is UiState.Streaming || it is UiState.Error }
+                        assertEquals(UiState.Streaming(partial), preview)
+                        val messageId = lifecycle.upsertPlaceholder(
+                            existingMessageId = null,
+                            placeholderPayload = createAssistantMessage(chatId, partial).copy(status = MessageStatus.PENDING),
+                            nowEpochMs = System.currentTimeMillis(),
+                        ).messageId
+                        assertEquals(MessageStatus.GENERATING, repository.getMessagesSnapshot(chatId).single().status)
+
+                        sendRemainder.countDown()
+                        chat.await()
+                        val error = (vm.uiState.value as UiState.Error).errorMessage
+                        assertEquals(RemoteResponseException.Reason.RESPONSE_TOO_LARGE.userMessage, error)
+                        assertNull(vm.remoteInferenceProgress.value)
+                        assertNull(vm.latestInferenceStats.value)
+                        assertFalse(vm.hasActiveRemoteRequest())
+                        val disconnected = withContext(Dispatchers.IO) { clientDisconnected.await(5, TimeUnit.SECONDS) }
+                        assertTrue("The client should close the socket while the body is still open", disconnected)
+
+                        lifecycle.fail(requireNotNull(messageId), createAssistantMessage(chatId, error), System.currentTimeMillis())
+                        val saved = repository.getMessagesSnapshot(chatId).single()
+                        assertEquals(messageId, saved.messageID)
+                        assertEquals(MessageStatus.FAILED, saved.status)
+                        assertEquals(error, repository.readHistoryBody(saved.messageID))
+
+                        vm.sendPrompt("next question", "fixture-model", chatId = chatId, includeHistory = false)
+                        assertEquals(recovered, (vm.uiState.value as UiState.Success).outputText)
+                    } finally {
+                        sendRemainder.countDown()
+                    }
+                }
+            } finally {
+                database.close()
+            }
+        }
+    }
+
+    @Test
     fun `Ollama retries failed model details and reuses the next successful context window`() = runTest(dispatcher) {
         val showRequests = AtomicInteger()
         val outputBudgets = CopyOnWriteArrayList<Int>()
@@ -655,6 +747,57 @@ class OllamaViewModelConnectionFailureTest {
                     assertEquals(ContextWindowFetchState.AVAILABLE, vm.latestInferenceStats.value?.contextWindowFetchState)
                 } finally {
                     finishShow.countDown()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `cancelling an Ollama call lets the next send complete while the first server response is blocked`() = runTest(dispatcher) {
+        verifyCancelledCallReleasesTransport(RemoteProvider.OLLAMA)
+    }
+
+    @Test
+    fun `cancelling an OpenAI compatible call lets the next send complete while the first server response is blocked`() = runTest(dispatcher) {
+        verifyCancelledCallReleasesTransport(RemoteProvider.OPENAI_COMPATIBLE)
+    }
+
+    private suspend fun TestScope.verifyCancelledCallReleasesTransport(provider: RemoteProvider) {
+        val firstStarted = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val chatRequests = AtomicInteger()
+        val chat: (JSONObject, BufferedWriter) -> Unit = { _, out ->
+            if (chatRequests.incrementAndGet() == 1) {
+                out.flush()
+                firstStarted.countDown()
+                check(releaseFirst.await(15, TimeUnit.SECONDS))
+            } else if (provider == RemoteProvider.OLLAMA) {
+                out.appendLine("""{"response":"次の応答","done":true}""")
+            } else {
+                out.appendLine("""data: {"choices":[{"delta":{"content":"次の応答"}}]}""").appendLine()
+                out.appendLine("""data: {"choices":[{"delta":{},"finish_reason":"stop"}]}""").appendLine()
+            }
+        }
+        LocalStreamingChatServer(nativeChat = chat, chat = chat).use { server ->
+            withReplyLoggingModel(server.url, provider, ChatRepository(FakeMessageDao(), FakeChatDao())) { vm ->
+                try {
+                    val first = async { vm.sendPrompt("first", "fixture-model", includeHistory = false) }
+                    assertTrue(withContext(Dispatchers.IO) { firstStarted.await(5, TimeUnit.SECONDS) })
+
+                    vm.cancelRemoteRequest()
+                    val next = async { vm.sendPrompt("next", "fixture-model", includeHistory = false) }
+                    withContext(Dispatchers.IO) {
+                        withTimeout(5_000) {
+                            next.await()
+                            first.join()
+                        }
+                    }
+                    assertTrue(first.isCancelled)
+                    assertEquals(2, chatRequests.get())
+                    assertEquals("次の応答", (vm.uiState.value as UiState.Success).outputText)
+                    assertNull(vm.remoteInferenceProgress.value)
+                } finally {
+                    releaseFirst.countDown()
                 }
             }
         }
