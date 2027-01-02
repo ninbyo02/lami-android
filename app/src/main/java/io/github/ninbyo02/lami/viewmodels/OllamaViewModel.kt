@@ -660,9 +660,10 @@ class OllamaViewModel(
         previousUnload?.job?.cancel()
         var prepared: RemoteChatAttachments? = null
         var attachmentsRetained = false
-        var requestCancelled = false
         var scheduleUnload: (() -> Unit)? = null
-        try {
+
+        // Keep the lifecycle handler outside the large request coroutine so ART can unwind cancellations.
+        suspend fun executeRequest() {
             lemonadePendingMutex.withLock {
                 remoteRequests.ensureActive(requestGeneration)
                 // The new request invalidates the record currently in DataStore, including
@@ -989,6 +990,11 @@ class OllamaViewModel(
                     }
                 }
             }
+        }
+
+        var requestCancelled = false
+        try {
+            executeRequest()
         } catch (cancelled: CancellationException) {
             requestCancelled = true
             Log.i("OllamaCancel", "Remote request cancelled")

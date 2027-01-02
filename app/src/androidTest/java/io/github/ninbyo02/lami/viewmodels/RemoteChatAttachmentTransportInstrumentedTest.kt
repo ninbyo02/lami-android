@@ -416,7 +416,10 @@ class RemoteChatAttachmentTransportInstrumentedTest {
         soundtrackTranscript: String? = null,
         onPrepared: suspend () -> Unit = {},
         assertRequest: (ChatRequest) -> Unit,
-    ) = LoopbackBackend(soundtrackTranscript).use { server ->
+    ) = LoopbackBackend(
+        soundtrackTranscript,
+        advertiseModel = provider == RemoteProvider.OPENAI_COMPATIBLE && includeAudio,
+    ).use { server ->
         val image = File.createTempFile("remote-attachment-", ".png", context.cacheDir)
         val audio = File.createTempFile("remote-attachment-", ".wav", context.cacheDir)
         val video = if (includeVideo) File.createTempFile("remote-attachment-", ".mp4", context.cacheDir) else null
@@ -460,7 +463,7 @@ class RemoteChatAttachmentTransportInstrumentedTest {
                     previouslyExtractedAudio.toSet(),
                     preparedAudioDirectory.listFiles().orEmpty().filter { it.name.endsWith("_動画音声.wav") }.toSet(),
                 )
-                assertEquals(UiState.Success(REPLY), viewModel.uiState.value)
+                assertEquals(UiState.Success(REPLY, preserveMarkdown = provider == RemoteProvider.OLLAMA), viewModel.uiState.value)
                 if (soundtrackTranscript != null) {
                     val transcription = checkNotNull(server.chatRequests.poll(2, TimeUnit.SECONDS)) {
                         "No soundtrack transcription request for $provider"
@@ -646,7 +649,7 @@ class RemoteChatAttachmentTransportInstrumentedTest {
                     val content = JSONObject.quote(soundtrackTranscript.orEmpty())
                     """{"model":"$MODEL","choices":[{"message":{"role":"assistant","content":$content},"finish_reason":"stop"}]}"""
                 }
-                advertiseModel && path == "/v1/models" -> """{"data":[{"id":"$MODEL","context_length":32768}]}"""
+                advertiseModel && path == "/v1/models" -> """{"data":[{"id":"$MODEL","context_length":32768,"object":"model","owned_by":"llamacpp","meta":{}}]}"""
                 else -> """{"parameters":"num_ctx 4096","data":[],"models":[]}"""
             }.toByteArray(Charsets.UTF_8)
             val type = when {
