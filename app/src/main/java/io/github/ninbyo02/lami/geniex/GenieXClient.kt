@@ -12,12 +12,10 @@ import android.util.Log
 import io.github.ninbyo02.lami.viewmodels.ToolProbeResult
 import java.io.Closeable
 import java.io.IOException
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.buffer
@@ -26,47 +24,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
-import org.json.JSONArray
-import org.json.JSONObject
-
-internal data class GenieXTurn(
-    val role: String,
-    val text: String,
-    val imagePath: String? = null,
-    val audioPath: String? = null,
-    val imagePaths: List<String> = emptyList(),
-) {
-    val orderedImagePaths: List<String>
-        get() = imagePaths.ifEmpty { listOfNotNull(imagePath) }
-}
-
-internal fun decodeGenieXTurns(history: String): List<GenieXTurn> {
-    val turns = JSONArray(history)
-    return List(turns.length()) { index ->
-        val turn = turns.getJSONObject(index)
-        GenieXTurn(
-            role = turn.getString("role"),
-            text = turn.getString("text"),
-            imagePath = if (turn.isNull("image")) null else turn.getString("image"),
-            audioPath = if (turn.isNull("audio")) null else turn.getString("audio"),
-            imagePaths = turn.optJSONArray("images")?.let { images ->
-                List(images.length()) { images.getString(it) }
-            }.orEmpty(),
-        )
-    }
-}
-
-internal fun List<GenieXTurn>.toRequestJson(): String = JSONArray().apply {
-    forEach { turn ->
-        val message = JSONObject()
-            .put("role", turn.role)
-            .put("text", turn.text)
-            .put("image", turn.imagePath)
-            .put("audio", turn.audioPath)
-        if (turn.imagePaths.isNotEmpty()) message.put("images", JSONArray(turn.imagePaths))
-        put(message)
-    }
-}.toString()
 
 internal fun logGenieXTiming(requestId: Long, stage: String) {
     val tag = "LamiLiveTiming"
@@ -376,6 +333,7 @@ internal class GenieXClient(private val context: Context) {
         checkNotNull(answer) { "GenieX の応答を受け取れませんでした" }
     }
 
+    // A slow collector can still drain the whole allowed reply and its terminal event.
     private fun events(
         onRequestSubmitted: ((Long) -> Unit)? = null,
         start: (IGenieXService, Long, IGenieXCallback) -> Unit,
@@ -383,31 +341,68 @@ internal class GenieXClient(private val context: Context) {
         val requestId = SystemClock.elapsedRealtimeNanos()
         if (onRequestSubmitted != null) logGenieXTiming(requestId, "geniex_request_created")
         val producer = this
-        val terminal = AtomicBoolean()
+        val budget = GenieXOutputBudget()
         val lock = Any()
+        var terminal = false
         var stopping = false
         var service: IGenieXService? = null
+
+        fun stopStream(failure: IOException) {
+            stopping = true
+            close(failure)
+        }
+
+        fun enqueue(event: Event) {
+            if (trySend(event).isFailure) {
+                stopStream(IOException("GenieX の応答を受信できませんでした"))
+            }
+        }
+
         val callback = object : IGenieXCallback.Stub() {
-            override fun onToken(text: String) { trySend(Event(text, terminal = false)) }
+            override fun onToken(text: String) {
+                synchronized(lock) {
+                    if (stopping || terminal || !producer.isActive) return
+                    try {
+                        budget.recordChunk(text)
+                        enqueue(Event(text, terminal = false))
+                    } catch (failure: GenieXOutputLimitExceeded) {
+                        stopStream(failure)
+                    }
+                }
+            }
+
             override fun onFinished(
                 text: String, finishReason: String, inputTokens: Long, outputTokens: Long, decodeDurationNs: Long,
             ) {
-                terminal.set(true)
-                trySend(Event(text, terminal = true, completion = GenieXCompletion(
-                    finishReason.takeIf(String::isNotBlank), inputTokens.takeIf { it >= 0 }, outputTokens.takeIf { it >= 0 },
-                    decodeDurationNs.takeIf { it > 0 },
-                )))
-                close()
+                synchronized(lock) {
+                    if (stopping || terminal || !producer.isActive) return
+                    try {
+                        GenieXOutputBudget.checkFinal(text)
+                    } catch (failure: GenieXOutputLimitExceeded) {
+                        stopStream(failure)
+                        return
+                    }
+                    terminal = true
+                    enqueue(Event(text, terminal = true, completion = GenieXCompletion(
+                        finishReason.takeIf(String::isNotBlank), inputTokens.takeIf { it >= 0 }, outputTokens.takeIf { it >= 0 },
+                        decodeDurationNs.takeIf { it > 0 },
+                    )))
+                    close()
+                }
             }
+
             override fun onError(message: String, gpuTextBackendFailed: Boolean) {
-                terminal.set(true)
-                close(if (gpuTextBackendFailed) GpuTextBackendFailed(message) else IOException(message))
+                synchronized(lock) {
+                    if (stopping || terminal || !producer.isActive) return
+                    terminal = true
+                    close(if (gpuTextBackendFailed) GpuTextBackendFailed(message) else IOException(message))
+                }
             }
         }
         val connection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName, binder: IBinder) {
                 synchronized(lock) {
-                    if (stopping || terminal.get() || !producer.isActive) return
+                    if (stopping || terminal || !producer.isActive) return
                     val connected = IGenieXService.Stub.asInterface(binder)
                     try {
                         if (onRequestSubmitted != null) logGenieXTiming(requestId, "geniex_client_bound")
@@ -434,8 +429,7 @@ internal class GenieXClient(private val context: Context) {
             }
 
             private fun disconnect(failure: IOException) {
-                synchronized(lock) { stopping = true }
-                close(failure)
+                synchronized(lock) { stopStream(failure) }
             }
         }
         onRequestSubmitted?.invoke(requestId)
@@ -446,7 +440,7 @@ internal class GenieXClient(private val context: Context) {
         awaitClose {
             synchronized(lock) {
                 stopping = true
-                if (!terminal.get()) {
+                if (!terminal) {
                     try {
                         service?.cancel(requestId)
                     } catch (disconnected: RemoteException) {
@@ -456,5 +450,5 @@ internal class GenieXClient(private val context: Context) {
             }
             if (bound) context.unbindService(connection)
         }
-    }.buffer(Channel.UNLIMITED)
+    }.buffer(GenieXOutputBudget.MAX_CHUNKS + 1)
 }
